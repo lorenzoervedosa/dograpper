@@ -105,9 +105,10 @@ def resolve_profile(ctx: click.Context, merged_params: dict, downloader: str):
                                "--browser-login": "" if login else None})
     # a window always sends one, and curl drops a blank one
     if run_kw["browser_login"] and not login and agent is not None and not agent.strip():
+        src = config_note(('user_agent' if user_agent is not None else 'header') in from_config)
         raise click.UsageError("--browser-login cannot present an empty or blank User-Agent "
                                "in its window; give one, or none to present the "
-                               "--impersonate profile's")
+                               f"--impersonate profile's{src}")
     values['user_agent'] = None if login else agent
     policy_kw = {_NEGATED.get(k, k): (not v if k in _NEGATED else v) for k, v in values.items()}
     policy_kw['headers'] = headers

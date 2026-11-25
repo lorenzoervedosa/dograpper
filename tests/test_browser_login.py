@@ -4,6 +4,7 @@ Playwright is a double (CI has no browser and no display); the site is the local
 fixture, whose request log shows what the run sent. No network.
 """
 
+import json
 import logging
 import socket
 import sys
@@ -259,7 +260,8 @@ def test_fire_engine_without_the_login_exits_1_suggesting_it(guarded, tmp_path):
     base, _ = guarded
     res = fire(base, tmp_path / "m", "--retries", "0")
     assert res.exit_code == 1
-    assert "--browser-login" in res.output and "planned" not in res.output
+    assert "--browser-login lets you" in res.output and "planned" not in res.output
+    assert "after the browser login" not in res.output  # the text for a run that logged in
     assert "--proxy" in res.output and "--downloader wget" in res.output
     assert not [p for p in (tmp_path / "m").rglob("*") if p.is_file()
                 and b"Just a moment" in p.read_bytes()]  # the challenge is never mirrored
@@ -366,3 +368,16 @@ def test_fire_engine_challenged_after_the_login_says_so(guarded, monkeypatch, tm
     assert res.exit_code == 1
     assert "after the browser login" in res.output
     assert "--browser-login lets you" not in res.output and "--proxy" in res.output
+
+
+def test_fire_engine_login_refuses_a_blank_user_agent_from_the_config(tmp_path):
+    """The blank User-Agent's usage error says where it came from, as every other value of
+    .dograpper.json does (adversarial review 2 of #152, S3-B)."""
+    cfg = tmp_path / "c.json"
+    cfg.write_text(json.dumps({"download": {"user-agent": "   "}}))
+    res = CliRunner().invoke(cli, ["--config", str(cfg), "download", "http://127.0.0.1:9/docs/",
+                                   "-o", str(tmp_path / "m"), "--downloader", "fire-engine",
+                                   "--browser-login"])
+    assert res.exit_code == 2
+    assert "cannot present an empty or blank User-Agent" in res.output
+    assert "(from .dograpper.json)" in res.output
