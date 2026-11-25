@@ -615,10 +615,10 @@ Defaults mirror HTTrack 3.51 unless the line says **deviation**.
 - **Fail loud:**
   - a profile flag (`--user-agent`, `--no-robots` and every tunable in §5.3,
     shared with `fire-engine`) combined with `--downloader wget` is a usage
-    error (exit 2, click's convention); a session flag (`--cookies`,
-    `--browser-headers`, `--browser-login`, `httrack` only) is one under `wget`
-    and under `fire-engine` (#169). `--filter` left these lists with #96,
-    which made it shared;
+    error (exit 2, click's convention); a session flag is one under `wget`
+    (`--cookies`, `--browser-login`, shared with `fire-engine` since #152) and,
+    for `--browser-headers` (`httrack` only), under `fire-engine` too (#169).
+    `--filter` left these lists with #96, which made it shared;
   - `--browser-login` without Playwright, without a display (Linux: neither
     `DISPLAY` nor `WAYLAND_DISPLAY`) or without a terminal to press Enter in
     exits 1 with the fix in the message, before any request.
