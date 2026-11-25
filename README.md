@@ -679,8 +679,8 @@ tied to the User-Agent that got them, so the run and the window share one:
   `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` client hints that
   profile sends; the window sends that User-Agent, and those hints on each of
   its requests. A `--user-agent` or `--header 'User-Agent: …'` is accepted:
-  the window presents it, and the crawl sends it; an empty one is a usage
-  error (exit 2), since a window always sends one. A cookie tied to the
+  the window presents it, and the crawl sends it; an empty or blank one is a
+  usage error (exit 2), since a window always sends one. A cookie tied to the
   User-Agent thus stays valid for the crawl, and for a later run of the same
   profile with `--cookies FILE`. The page's JavaScript still reads Chromium's
   own brands in `navigator.userAgentData`, and with an explicit User-Agent the
@@ -1891,7 +1891,7 @@ Stop the server with Ctrl+C.
 | 1 | doctor --check-system-libs | `ldd` not found on this system | install `ldd` (usually part of `libc-bin`) |
 | 1 | download / crawl | chromium not installed, or any other crawl failure | run `dograpper doctor --install` |
 | 1 | download --downloader httrack / fire-engine | every seed, or the start URL of the crawl (or of `httrack --headless`'s Playwright crawl), refused/challenged; `fire-engine`: `--headless`, a result that looks client-rendered, or no `fire-engine` extra | retry later, pass the challenge with `--browser-login`, switch to `--downloader wget`, change network (`fire-engine`: `--proxy`), or install the extra |
-| 2 | download / sync | an invalid `--header` (see "Request headers"), a `--user-agent` with CR, LF or NUL, or the User-Agent given both by `--user-agent` and by `--header`; a malformed line in the `--cookies` file; `--browser-login` beside `--user-agent` or `--header 'User-Agent: …'` under `--downloader httrack`, or beside an empty one under `fire-engine`; the `[httrack]` flag (`--browser-headers`) under any downloader but `httrack`; a `[httrack, fire-engine]` flag under `--downloader wget`, `--proxy` or a non-default `--impersonate` without `--downloader fire-engine`, `--cache`/`--updatehack`/`--do-not-recatch`/`--changes` with `--downloader httrack --headless`, or an invalid `--filter` rule | fix the flags |
+| 2 | download / sync | an invalid `--header` (see "Request headers"), a `--user-agent` with CR, LF or NUL, or the User-Agent given both by `--user-agent` and by `--header`; a malformed line in the `--cookies` file; `--browser-login` beside `--user-agent` or `--header 'User-Agent: …'` under `--downloader httrack`, or beside an empty or blank one under `fire-engine`; the `[httrack]` flag (`--browser-headers`) under any downloader but `httrack`; a `[httrack, fire-engine]` flag under `--downloader wget`, `--proxy` or a non-default `--impersonate` without `--downloader fire-engine`, `--cache`/`--updatehack`/`--do-not-recatch`/`--changes` with `--downloader httrack --headless`, or an invalid `--filter` rule | fix the flags |
 | 1 | pack --context-header --manifest | the manifest named with `--manifest` is missing or cannot be loaded | fix the path, or re-run `dograpper download` to rewrite the manifest |
 | 1 | pack --layout page | `pages/` exists in the output directory without `INDEX.md`, or a page file cannot be written | move that `pages/` away or pick another `--output`; free space or fix permissions |
 | 2 | pack --layout page | a chunk-only setting, `--bundle`, `--for-queries`, `--format jsonl`, `--api-records` or `--dedup` other than `off` | drop the setting, or use `--layout chunk` |

@@ -209,6 +209,8 @@ class CurlCffiFetcher(Fetcher):
         lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")[1:]
         sent = {name.strip().lower(): value.strip()
                 for name, sep, value in (line.partition(":") for line in lines) if sep}
+        if not sent.get("user-agent"):  # a window always sends one: never Chromium's instead
+            raise RuntimeError("fire-engine: the identity probe recorded no User-Agent")
         return {name: sent[name] for name in _IDENTITY if name in sent}
 
     def _request(self, key, parts, target, headers, stop=None):

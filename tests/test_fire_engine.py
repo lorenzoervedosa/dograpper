@@ -997,3 +997,10 @@ def test_real_a_proxys_answer_to_connect_sets_no_cookie_of_the_site(raw_server, 
     assert result.exit_code == 1, result.output
     assert heads and heads[0].startswith(b"CONNECT docs.example.invalid:443 ")
     assert "BYPROXY" not in jar.read_text()
+
+
+def test_real_the_identity_probe_fails_loud_without_a_user_agent():
+    """No User-Agent on the wire (an empty or blank one given) is no identity a window can
+    present: never Chromium's own in its place."""
+    with pytest.raises(RuntimeError, match="identity probe recorded no User-Agent"):
+        real_fetcher(user_agent="   ").probe_identity()
