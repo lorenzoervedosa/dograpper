@@ -129,6 +129,24 @@ Entry format:
 - **Rejected:** a separate `initiator` argument down `Fetcher.get()` (touches `fetcher.py`); `Origin` only when `mode == "cors"` metas carry the initiator (a second rule for the same data).
 - **Pending:** none.
 
+## 2026-11-25 — fire-engine browser login, adversarial review 1 (#152)
+
+- **Decision:**
+  - A partial curl_cffi response feeds the jar only when its status is not 0. The status is the target's, and it is 0 when only a proxy answered CONNECT, so the proxy's cookies never pass as the site's. A transfer stopped at the target's headers still feeds the jar.
+  - A blank User-Agent beside `--browser-login` under fire-engine is refused twice:
+    - as a usage error (exit 2) when it comes from the flags, before any request;
+    - in `probe_identity()`, which fails loud whenever it records no User-Agent, whatever the cause.
+  - After a login, the fire-engine challenge message says the window's session did not pass. The httrack profile keeps its own text, as the integrator asked.
+  - Chromium's own hints and `navigator.platform` in the window under a non-Chromium `--impersonate` are documented as residue (README, ADR-0011, `docs/DEBT.md`), not stripped by a route.
+- **Why:**
+  - The review reproduced the cookie injection end to end with a local fake proxy.
+  - The criterion was checked here: both CONNECT failures carry status 0, and the stop test's partial response carries 200.
+  - The two guards: the usage check covers the known causes early, and the probe check covers the ones not foreseen.
+- **Rejected:**
+  - dropping the partial response's cookies altogether: the target's `Set-Cookie` on a transfer stopped at its headers would be lost;
+  - a route that strips Chromium's hints in the window: new code against an accepted residue, which no observed challenge asks for yet.
+- **Pending:** none.
+
 ## 2026-11-25 — fire-engine browser login and cookies (#152)
 
 - **Decision:**
