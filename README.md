@@ -627,7 +627,8 @@ Under `fire-engine` the jar is the only place cookies are kept: `curl_cffi`
 keeps none of its own, so every `Cookie` header comes from the jar. Without
 `--cookies FILE` the run still has a jar, its own alone: the start host's
 `Set-Cookie` lines go back on the run's later requests, under the rules above,
-and nothing keeps them after the run.
+and nothing keeps them after the run. A `--proxy`'s own answer to `CONNECT` is
+no answer of the site: no cookie of it enters the jar.
 
 **Browser headers (`--browser-headers`, HTTrack `-%Q`, on by default).** With
 the default User-Agent this is the `Sec-Fetch-*` set every request already

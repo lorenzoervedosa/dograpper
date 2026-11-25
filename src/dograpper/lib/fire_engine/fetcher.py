@@ -244,7 +244,8 @@ class CurlCffiFetcher(Fetcher):
                                    allow_redirects=False, content_callback=write)
         except Exception as exc:  # curl transport error -> inherited retry path
             partial = getattr(exc, "response", None)  # curl_cffi's: what came, headers too
-            if partial is not None:
+            # status 0: only a proxy answered (CONNECT), and its headers are no site's
+            if partial is not None and partial.status_code:
                 self._take_cookies(parts, target, _SetCookies(partial.headers))
             if stopped:
                 return (*stopped, None)

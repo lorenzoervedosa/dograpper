@@ -216,7 +216,9 @@ Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
   todo `Cookie` no fio vem do jar. O `CurlCffiFetcher` repassa o `Cookie` do
   jar ao curl e entrega ao jar todo `Set-Cookie` de toda resposta, inclusive
   os repetidos e o de uma transferência abortada pelo `stop=`, como os bytes
-  latin-1 do fio. Sem `--cookies FILE` e sem login, a execução ainda tem um
+  latin-1 do fio. A resposta de um proxy ao `CONNECT` não é resposta do site:
+  quando só o proxy respondeu (o status do alvo fica 0), nenhum cookie dela
+  entra no jar, como em nenhum navegador. Sem `--cookies FILE` e sem login, a execução ainda tem um
   jar, só dela: os cookies que o site põe voltam nos pedidos seguintes, como
   a store do `curl_cffi` fazia, agora presos ao host do start e compartilhados
   entre as conexões.

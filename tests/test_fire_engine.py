@@ -973,3 +973,27 @@ def test_the_identity_probe_fails_loud_without_a_whole_request(head):
     with pytest.raises(RuntimeError, match="identity probe on 127.0.0.1 got no whole request"):
         fetcher.probe_identity()
     assert session.closed
+
+
+@pytest.mark.parametrize("reply", [
+    b"HTTP/1.1 407 Proxy Authentication Required\r\nSet-Cookie: planted=BYPROXY; Path=/\r\n"
+    b"Content-Length: 0\r\n\r\n",
+    b"HTTP/1.1 200 Connection established\r\nSet-Cookie: planted=BYPROXY; Path=/\r\n\r\n",
+], ids=["407", "200-then-broken-tunnel"])
+def test_real_a_proxys_answer_to_connect_sets_no_cookie_of_the_site(raw_server, tmp_path,
+                                                                    reply):
+    """The headers of a proxy's answer to CONNECT are the proxy's, never the site's: neither
+    the jar nor --cookies FILE takes a cookie from them, as no browser does (adversarial
+    review 1 of #152, S2-1). `raw_server` is the proxy; the site is never reached."""
+    pytest.importorskip("curl_cffi")
+    proxy, heads = raw_server(reply)
+    jar = tmp_path / "cookies.txt"
+
+    result = CliRunner().invoke(
+        cli, ["download", "https://docs.example.invalid/docs/", "-o", str(tmp_path / "m"),
+              "--downloader", "fire-engine", "--proxy", proxy, "--cookies", str(jar),
+              "--retries", "0", *FAST])
+
+    assert result.exit_code == 1, result.output
+    assert heads and heads[0].startswith(b"CONNECT docs.example.invalid:443 ")
+    assert "BYPROXY" not in jar.read_text()
