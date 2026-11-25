@@ -233,9 +233,13 @@ Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
   (`user_agent` do contexto) e os hints como `extra_http_headers`, no lugar dos
   do Chromium; só o `user_agent` deixaria as marcas do próprio Chromium no
   `sec-ch-ua` (medido no Chromium 145 headless). Resíduo aceito: o JavaScript
-  da página lê em `navigator.userAgentData` as marcas do Chromium, e com um
-  User-Agent explícito a janela manda os hints do Chromium, que o crawl não
-  manda (`docs/DEBT.md`). A janela sai pelo mesmo `--proxy` do crawl, porque
+  da página lê em `navigator.userAgentData` as marcas do Chromium e em
+  `navigator.platform` a plataforma dele (`Linux x86_64` ao lado de um
+  User-Agent de Windows); e quando o crawl não manda hint nenhum (User-Agent
+  explícito, ou um alvo `firefox` ou `safari`, cujos navegadores não mandam
+  hints), a janela manda os do Chromium, e um User-Agent de Firefox ou Safari
+  sai ao lado das marcas do Chromium, par que nenhum navegador real manda
+  (`docs/DEBT.md`). A janela sai pelo mesmo `--proxy` do crawl, porque
   um cookie de liberação pode estar preso ao IP; as credenciais vão ao
   Playwright separadas da URL, como `split_proxy()` as dá ao curl (decisão do
   mantenedor, 2026-11-25).

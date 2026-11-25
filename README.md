@@ -683,8 +683,12 @@ tied to the User-Agent that got them, so the run and the window share one:
   usage error (exit 2), since a window always sends one. A cookie tied to the
   User-Agent thus stays valid for the crawl, and for a later run of the same
   profile with `--cookies FILE`. The page's JavaScript still reads Chromium's
-  own brands in `navigator.userAgentData`, and with an explicit User-Agent the
-  window sends Chromium's own client hints, which the crawl does not send.
+  own brands in `navigator.userAgentData` and its own `navigator.platform`
+  (`Linux x86_64` beside a Windows User-Agent). When the crawl sends no client
+  hints (an explicit User-Agent, or a profile such as `--impersonate firefox`
+  or `safari`, whose browsers send none), the window still sends Chromium's
+  own, so a Firefox or Safari User-Agent goes out beside Chromium's brands, a
+  pair no real browser sends.
   The window goes through `--proxy` too, as the crawl does, since a site may
   tie its clearance cookie to the IP address; the proxy's credentials reach no
   log, report or manifest.
