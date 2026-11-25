@@ -909,7 +909,7 @@ def test_real_the_identity_probe_records_what_the_crawl_sends(server, kw):
     script["/p"] = recorded(log, (200, {}, b""))
     fetcher = real_fetcher(**kw)
 
-    probed = fetcher.identity()
+    probed = fetcher.probe_identity()
     fetcher.get(base + "/p", kind="navigate")
 
     sent = {k.lower(): v for k, v in log[0].items()
@@ -923,7 +923,7 @@ def test_real_the_identity_probe_goes_through_no_proxy(server):
     """The probe is a local request: neither --proxy nor its credentials see it."""
     base, _, seen = server
     fetcher = real_fetcher(proxy=base.replace("http://", "http://user:pw@"))
-    assert "Chrome/" in fetcher.identity()["user-agent"]
+    assert "Chrome/" in fetcher.probe_identity()["user-agent"]
     assert seen == []
 
 

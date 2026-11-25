@@ -204,7 +204,7 @@ Evidência: `docs/discovery/firecrawl-header-behavior.md`.
 Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
 (`commands/_run_jar.py`).
 
-- **O jar da execução é a única store de cookies.** A sessão do `curl_cffi`
+- **O transporte guarda cookies só no jar da execução.** A sessão do `curl_cffi`
   sai com `discard_cookies=True`: ela não guarda cookie nenhum, cada pedido
   começa o motor de cookies do curl vazio e, sem redirect seguido pelo curl,
   todo `Cookie` no fio vem do jar. O `CurlCffiFetcher` repassa o `Cookie` do
@@ -216,7 +216,7 @@ Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
   entre as conexões.
 - **A sonda de identidade.** Nem o repositório nem a API Python do
   `curl_cffi` expõem o User-Agent de um alvo `impersonate`: ele mora dentro do
-  libcurl-impersonate. `CurlCffiFetcher.identity()` manda um pedido, numa
+  libcurl-impersonate. `CurlCffiFetcher.probe_identity()` manda um pedido, numa
   sessão nova do mesmo alvo e sem proxy (nem o do ambiente), com os mesmos
   headers que o crawl manda, a um listener descartável em 127.0.0.1, que guarda
   o pedido só em memória; o User-Agent e os `sec-ch-ua*` gravados são os do

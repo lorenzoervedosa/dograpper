@@ -610,7 +610,7 @@ Defaults mirror HTTrack 3.51 unless the line says **deviation**.
     jar as the only place the transport keeps cookies, except for the
     User-Agent: the window presents the transport's identity, the User-Agent
     and `sec-ch-ua*` hints a local probe records
-    (`CurlCffiFetcher.identity()`), or the explicit `--user-agent`, which is
+    (`CurlCffiFetcher.probe_identity()`), or the explicit `--user-agent`, which is
     accepted there; the browser's own never becomes the policy's.
 - **Fail loud:**
   - a profile flag (`--user-agent`, `--no-robots` and every tunable in §5.3,

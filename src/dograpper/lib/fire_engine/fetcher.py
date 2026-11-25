@@ -178,7 +178,7 @@ class CurlCffiFetcher(Fetcher):
                                           *((hint, None) for hint in _CLIENT_HINTS)])
         return dict(merge_headers(pairs, self.policy.headers))
 
-    def identity(self) -> dict[str, str]:
+    def probe_identity(self) -> dict[str, str]:
         """The User-Agent and sec-ch-ua* hints this transport's requests carry (lowercase
         names; one it does not send is absent), for the --browser-login window (#152). No
         impersonate target exposes its User-Agent, so one request goes, in a fresh session of
@@ -238,9 +238,9 @@ class CurlCffiFetcher(Fetcher):
                                    proxy_auth=self._proxy_auth, timeout=None,
                                    allow_redirects=False, content_callback=write)
         except Exception as exc:  # curl transport error -> inherited retry path
-            got = getattr(exc, "response", None)  # curl_cffi's: what came, the headers too
-            if got is not None:
-                self._take_cookies(parts, target, _SetCookies(got.headers))
+            partial = getattr(exc, "response", None)  # curl_cffi's: what came, headers too
+            if partial is not None:
+                self._take_cookies(parts, target, _SetCookies(partial.headers))
             if stopped:
                 return (*stopped, None)
             if size > MAX_BODY_BYTES:

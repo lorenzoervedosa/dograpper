@@ -54,7 +54,7 @@ def run_fire_engine(url, output, depth, delay, include_extensions, headless, ver
         fetcher = CurlCffiFetcher(policy, proxy=proxy, impersonate=impersonate,
                                   user_agent=policy_kw.get('user_agent'))
         # the window presents the fetcher's identity: the jar comes after the fetcher
-        _, fetcher.cookies = run.open(policy, identity=fetcher.identity)
+        _, fetcher.cookies = run.open(policy, probe=fetcher.probe_identity)
         return fetcher
 
     # curl_cffi is imported by the first session: the login's probe, robots.txt, or
