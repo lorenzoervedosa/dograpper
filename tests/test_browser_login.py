@@ -4,6 +4,7 @@ Playwright is a double (CI has no browser and no display); the site is the local
 fixture, whose request log shows what the run sent. No network.
 """
 
+import logging
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -169,12 +170,11 @@ CHALLENGE = (403, {"cf-mitigated": "challenge", "Content-Type": "text/html"},
              b"<html><head><title>Just a moment...</title></head></html>")
 
 
-@pytest.fixture
-def guarded(server):
-    """The two-page site behind a challenge: without the clearance cookie each page is the
-    WAF's 403 interstitial; /docs/a.html sets a cookie of its own mid-crawl."""
+def _guard(script, site=""):
+    """The two-page site behind a challenge, at `site` (a forward proxy's absolute URIs) or
+    the server itself: without the clearance cookie each page is the WAF's 403
+    interstitial; /docs/a.html sets a cookie of its own mid-crawl. Returns the request log."""
     pytest.importorskip("curl_cffi")
-    base, script, _ = server
     log = []
 
     def page(path, link, extra):
@@ -185,10 +185,16 @@ def guarded(server):
             return 200, {"Content-Type": "text/html", **extra}, _page(link)
         return answer
 
-    script["/robots.txt"] = (404, {}, b"")
-    script["/docs/"] = page("/docs/", "a.html", {})
-    script["/docs/a.html"] = page("/docs/a.html", "./", {"Set-Cookie": "mid=M1D; Path=/"})
-    return base, log
+    script[site + "/robots.txt"] = (404, {}, b"")
+    script[site + "/docs/"] = page("/docs/", "a.html", {})
+    script[site + "/docs/a.html"] = page("/docs/a.html", "./", {"Set-Cookie": "mid=M1D; Path=/"})
+    return log
+
+
+@pytest.fixture
+def guarded(server):
+    base, script, _ = server
+    return base, _guard(script)
 
 
 @pytest.fixture
@@ -198,9 +204,10 @@ def window(monkeypatch, guarded):
     return launched, browser
 
 
-def fire(base, out, *args, stdin="\n"):
-    return CliRunner().invoke(cli, ["download", f"{base}/docs/", "-o", str(out),
-                                    "--downloader", "fire-engine", *FAST, *args], input=stdin)
+def fire(base, out, *args, stdin="\n", verbose=False):
+    return CliRunner().invoke(cli, [*(["-v"] if verbose else []), "download", f"{base}/docs/",
+                                    "-o", str(out), "--downloader", "fire-engine", *FAST,
+                                    *args], input=stdin)
 
 
 def test_fire_engine_login_passes_the_challenge_with_the_impersonated_identity(
@@ -208,8 +215,9 @@ def test_fire_engine_login_passes_the_challenge_with_the_impersonated_identity(
     base, log = guarded
     launched, browser = window
     jar, out = tmp_path / "cookies.txt", tmp_path / "m"
+    caplog.set_level(logging.DEBUG)
 
-    res = fire(base, out, "--browser-login", "--cookies", str(jar), "--changes")
+    res = fire(base, out, "--browser-login", "--cookies", str(jar), "--changes", verbose=True)
 
     assert res.exit_code == 0, res.output
     assert "Files downloaded: 2" in res.output
@@ -252,6 +260,30 @@ def test_fire_engine_without_the_login_exits_1_suggesting_it(guarded, tmp_path):
     assert res.exit_code == 1
     assert "--browser-login" in res.output and "planned" not in res.output
     assert "--proxy" in res.output and "--downloader wget" in res.output
+    assert not [p for p in (tmp_path / "m").rglob("*") if p.is_file()
+                and b"Just a moment" in p.read_bytes()]  # the challenge is never mirrored
+
+
+def test_fire_engine_login_through_a_proxy_keeps_its_credentials_out(server, monkeypatch,
+                                                                     tmp_path, caplog):
+    """The `server` fixture is the forward proxy: the run's requests reach the site through
+    it, and its credentials appear nowhere the run writes or logs. The probe never uses it
+    (test_fire_engine.py), nor does the window (README, "Browser login")."""
+    proxy, script, _ = server
+    site = "http://docs.example.invalid"
+    log = _guard(script, site)
+    _playwright(monkeypatch, log, [{**CLEARANCE, "domain": "docs.example.invalid"}])
+    out = tmp_path / "m"
+    caplog.set_level(logging.DEBUG)
+
+    res = fire(site, out, "--browser-login", "--changes", "--proxy",
+               proxy.replace("http://", "http://user:s3cret@"), verbose=True)
+
+    assert res.exit_code == 0, res.output
+    assert {h["cookie"] for _, h in log} == {"cf_clearance=CL34R"}
+    shown = (res.output + caplog.text + (out / ".dograpper-manifest.json").read_text()
+             + (out / "hts-changes.json").read_text())
+    assert "s3cret" not in shown and "CL34R" not in shown
 
 
 @pytest.mark.parametrize("given", [["--user-agent", "X/1"], ["--header", "User-Agent: X/1"]])
