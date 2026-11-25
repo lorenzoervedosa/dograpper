@@ -103,6 +103,10 @@ def resolve_profile(ctx: click.Context, merged_params: dict, downloader: str):
     agent = single_user_agent({"--user-agent": user_agent,
                                "--header 'User-Agent: …'": header_ua,
                                "--browser-login": "" if login else None})
+    if run_kw["browser_login"] and not login and agent == "":  # a window always sends one
+        raise click.UsageError("--browser-login cannot present an empty User-Agent in its "
+                               "window; give one, or none to present the --impersonate "
+                               "profile's")
     values['user_agent'] = None if login else agent
     policy_kw = {_NEGATED.get(k, k): (not v if k in _NEGATED else v) for k, v in values.items()}
     policy_kw['headers'] = headers

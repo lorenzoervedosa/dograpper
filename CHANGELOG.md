@@ -330,7 +330,8 @@ stays `0.0.0.dev0`.
   127.0.0.1 (no proxy, nothing logged) records the `--impersonate` profile's
   User-Agent and `sec-ch-ua*` client hints, and the window sends them; the run
   keeps its own User-Agent, so `--user-agent` beside `--browser-login` is
-  accepted there and is what the window presents. A start URL still challenged
+  accepted there and is what the window presents (an empty one exits 2: a
+  window always sends one). A start URL still challenged
   under the browser fingerprint now suggests `--browser-login` instead of
   saying a solver is planned. `--browser-headers` stays httrack-only. ([#152],
   [ADR-0011](https://github.com/lorenzoervedosa/dograpper/blob/main/docs/adr/0011-fire-engine-downloader.md))

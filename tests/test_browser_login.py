@@ -285,3 +285,14 @@ def test_browser_headers_stays_httrack_only_beside_the_login(tmp_path):
                                    "--browser-login", "--no-browser-headers"])
     assert res.exit_code == 2
     assert "--browser-headers/--no-browser-headers requires --downloader httrack" in res.output
+
+
+@pytest.mark.parametrize("given", [["--user-agent", ""], ["--header", "User-Agent:"]])
+def test_fire_engine_login_refuses_an_empty_user_agent(tmp_path, given):
+    """A browser window always sends a User-Agent: it cannot present the empty one the crawl
+    would send, so the pair is a usage error, before any request (#152)."""
+    res = CliRunner().invoke(cli, ["download", "http://127.0.0.1:9/docs/", "-o",
+                                   str(tmp_path / "m"), "--downloader", "fire-engine",
+                                   "--browser-login", *given])
+    assert res.exit_code == 2
+    assert "--browser-login cannot present an empty User-Agent" in res.output
