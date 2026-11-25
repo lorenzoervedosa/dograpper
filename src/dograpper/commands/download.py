@@ -313,7 +313,8 @@ def _run_download_cascade(
                    "matching cookies are sent (#HttpOnly_ lines included), every Set-Cookie of "
                    "the run is taken in, and the jar is written back to FILE at the end, "
                    "created owner-only (0600) when missing. A --header 'Cookie: …' line wins "
-                   "over it. Default: no cookie is sent or kept between runs.")
+                   "over it. Default: no jar file; httrack sends no cookie, and fire-engine "
+                   "keeps the site's cookies for the run alone.")
 @click.option('--browser-headers/--no-browser-headers', default=True,
               help="[httrack] Send the headers a browser sends, as HTTrack -%Q: Sec-Fetch-* and "
                    "Upgrade-Insecure-Requests to an https or loopback URL, and, when "
