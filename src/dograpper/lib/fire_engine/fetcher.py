@@ -106,6 +106,12 @@ def _take_one_head(lsock, got: dict) -> None:
         got["error"] = exc
 
 
+def _probe_failed(exc: Exception) -> RuntimeError:
+    """The one-line error of a probe that could not listen or send (exit 1 at the CLI)."""
+    return RuntimeError(f"fire-engine: the identity probe on 127.0.0.1 failed: "
+                        f"{type(exc).__name__}: {exc}")
+
+
 class _SetCookies:
     """curl_cffi's response headers as http.cookiejar reads them (get_all): every line of a
     name, repeated ones apart, as its latin-1 wire bytes, the jar's byte model (curl_cffi
@@ -186,7 +192,11 @@ class CurlCffiFetcher(Fetcher):
         the same target and through no proxy (the environment's neither), to a throwaway
         listener on 127.0.0.1, which keeps the request's headers in memory alone."""
         got = {}
-        with socket.create_server(("127.0.0.1", 0)) as lsock:
+        try:
+            lsock = socket.create_server(("127.0.0.1", 0))
+        except OSError as exc:
+            raise _probe_failed(exc) from None
+        with lsock:
             lsock.settimeout(self.policy.timeout)
             listener = threading.Thread(target=_take_one_head, args=(lsock, got), daemon=True)
             listener.start()
@@ -196,8 +206,7 @@ class CurlCffiFetcher(Fetcher):
                                 headers=self._curl_headers(()), proxies={"all": ""},
                                 timeout=None, allow_redirects=False)
             except Exception as exc:
-                raise RuntimeError(f"fire-engine: the identity probe on 127.0.0.1 failed: "
-                                   f"{type(exc).__name__}: {exc}") from None
+                raise _probe_failed(exc) from None
             finally:
                 session.close()
             listener.join()

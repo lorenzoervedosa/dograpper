@@ -5,6 +5,7 @@ fixture, whose request log shows what the run sent. No network.
 """
 
 import logging
+import socket
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -334,3 +335,22 @@ def test_fire_engine_login_refuses_an_empty_user_agent(tmp_path, given):
                                    "--browser-login", *given])
     assert res.exit_code == 2
     assert "--browser-login cannot present an empty or blank User-Agent" in res.output
+
+
+def test_fire_engine_probe_that_cannot_listen_exits_1_in_one_line(site, headed, tmp_path,
+                                                                  monkeypatch):
+    """A loopback the probe cannot bind is a one-line error (exit 1), as every other probe
+    failure, before the window and any request (adversarial review 1 of #152, S3-5)."""
+    base, log = site
+    launched, _, _ = headed
+
+    def refuse(*a, **kw):
+        raise OSError(99, "Cannot assign requested address")
+
+    monkeypatch.setattr(socket, "create_server", refuse)
+    res = login(base, tmp_path / "m", downloader="fire-engine")
+
+    assert res.exit_code == 1 and isinstance(res.exception, SystemExit), res.exception
+    assert ("fire-engine: the identity probe on 127.0.0.1 failed: OSError: [Errno 99] "
+            "Cannot assign requested address") in res.output
+    assert launched == [] and log == []
