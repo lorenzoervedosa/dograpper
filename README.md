@@ -622,6 +622,11 @@ the jar goes into the browser before the first page opens, and what the
 browser holds at the end (the cookies a page's scripts or subresources set) is
 merged back into it before it is written. A cookie's `SameSite` goes between
 the jar and the browser for the run; a cookies.txt has no field for it.
+Under `fire-engine` the jar is the only place cookies are kept: `curl_cffi`
+keeps none of its own, so every `Cookie` header comes from the jar. Without
+`--cookies FILE` the run still has a jar, its own alone: the start host's
+`Set-Cookie` lines go back on the run's later requests, under the rules above,
+and nothing keeps them after the run.
 
 **Browser headers (`--browser-headers`, HTTrack `-%Q`, on by default).** With
 the default User-Agent this is the `Sec-Fetch-*` set every request already
@@ -805,7 +810,8 @@ mode ("Updates" above) apply exactly as under `httrack`.
 On the wire, the browser profile sends its own identity headers
 (`User-Agent`, `Accept`, `Accept-Language`, `Accept-Encoding`, `Sec-Fetch-*`,
 client hints) in its own order; of the `httrack` header set only the
-request-specific ones are sent: `Referer` and, on an update, `If-None-Match` /
+request-specific ones are sent: `Referer`, the jar's `Cookie` ("Cookies"
+above) and, on an update, `If-None-Match` /
 `If-Modified-Since`, then your `--header` lines ("Request headers" above), each
 in the slot of the profile's header of the same name or after the profile's.
 A `--user-agent` you give (on the command line or in

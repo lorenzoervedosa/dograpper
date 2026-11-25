@@ -240,6 +240,12 @@ class Fetcher:
                                                timeout=self.policy.timeout, context=self._ssl)
         return http.client.HTTPConnection(parts.hostname, parts.port, timeout=self.policy.timeout)
 
+    def _take_cookies(self, parts, target, headers) -> None:
+        """Every answer's Set-Cookie into the jar, a retried one's too; `headers` as
+        http.cookiejar reads them (get_all), each line as its latin-1 wire bytes."""
+        if self.cookies is not None:
+            self.cookies.take(_jar_url(parts, target), headers)
+
     def _request(self, key, parts, target, headers, stop=None):
         conns = self._local.__dict__.setdefault("conns", {})
         for _ in range(2):
@@ -253,8 +259,7 @@ class Fetcher:
                     conn.putheader(k, v)
                 conn.endheaders()
                 resp = conn.getresponse()
-                if self.cookies is not None:  # every answer's Set-Cookie, even a retried one
-                    self.cookies.take(_jar_url(parts, target), resp.headers)
+                self._take_cookies(parts, target, resp.headers)
                 if stop is not None:
                     hdrs = {k.lower(): v for k, v in resp.getheaders()}
                     if stop(resp.status, hdrs):  # HTTrack drops the connection (deletehttp)

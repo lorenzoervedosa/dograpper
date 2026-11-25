@@ -61,6 +61,8 @@ of two readiness snapshots)
 The cookies a download sends and takes in: read from a cookies.txt file before
 its first request and written back to it at its end, with every cookie the run
 received (`--cookies`), or, from `--browser-login` alone, kept for the run.
+Under `fire-engine` every run has one, kept for the run without `--cookies`,
+and the transport keeps cookies nowhere else.
 _Avoid_: session (the jar is a file, not a login), cookie store, cookie file
 (say which: the jar, or a browser's)
 

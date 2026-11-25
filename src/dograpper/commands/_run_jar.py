@@ -1,8 +1,11 @@
-"""The cookie jar of one httrack-profile run: --cookies (#169) and --browser-login (#171).
+"""The cookie jar of one run of the httrack engine's profiles: --cookies (#169) and
+--browser-login (#171), and fire-engine's (#152).
 
 `run_httrack` (_httrack_profile.py) opens it in its fetcher factory, past the run's usage
 checks and before the first request, and closes it when the run ends, a failed one
-included: the jar goes back to the --cookies file then (HTTrack -%K).
+included: the jar goes back to the --cookies file then (HTTrack -%K). `run_fire_engine`
+(_fire_engine_profile.py) opens one too: the curl_cffi transport keeps cookies nowhere
+else (#152).
 """
 
 import dataclasses
@@ -44,10 +47,13 @@ def _press_enter() -> None:
 
 class RunJar:
     """`cookies`: the --cookies FILE or None, `note` its config_note; `browser_login`: open
-    the login window on `url` first."""
+    the login window on `url` first; `always`: a jar even without FILE or a login, the run's
+    alone (fire-engine: the transport keeps cookies nowhere else, #152)."""
 
-    def __init__(self, url: str, cookies: str | None, note: str, browser_login: bool):
+    def __init__(self, url: str, cookies: str | None, note: str, browser_login: bool,
+                 always: bool = False):
         self._url, self._path, self._note, self._login = url, cookies, note, browser_login
+        self._always = always
         self._host = _wire_hostname(url)  # the jar's cookies go to the start host alone
         self.jar: Jar | None = None
 
@@ -56,6 +62,8 @@ class RunJar:
         content), then run the login: its cookies go into the jar over the file's, and its
         User-Agent into the policy. Returns (the policy, the jar or None)."""
         jar = self._load()
+        if jar is None and (self._login or self._always):
+            jar = Jar(None, self._host)  # no FILE: the run's alone
         if self._login:
             try:
                 found, agent = run_browser_login(self._url, _press_enter)
@@ -63,7 +71,6 @@ class RunJar:
                 raise click.ClickException(str(e))
             except ValueError as e:  # check_value: a User-Agent no header line can carry
                 raise click.ClickException(f"--browser-login: {e}")
-            jar = jar if jar is not None else Jar(None, self._host)  # no FILE: the run's alone
             jar.merge(found)
             policy = dataclasses.replace(policy, user_agent=agent)
         self.jar = jar

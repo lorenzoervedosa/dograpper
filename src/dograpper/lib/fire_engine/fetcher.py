@@ -21,10 +21,11 @@ from ...utils.http_headers import merge_headers
 from ...utils.redact import redact_url
 from ..httrack.fetcher import MAX_BODY_BYTES, Fetcher, wire_host
 
-# Of the httrack request headers, only the request-specific ones go to curl; the
-# impersonated browser sends its own identity (User-Agent, Accept*, Sec-Fetch-*) (ADR-0011),
-# except what the user gave: a User-Agent and --header lines, which replace the profile's (#136).
-_FORWARDED = frozenset({"referer", "if-none-match", "if-modified-since"})
+# Of the httrack request headers, only the request-specific ones go to curl, the jar's
+# Cookie among them (#152); the impersonated browser sends its own identity (User-Agent,
+# Accept*, Sec-Fetch-*) (ADR-0011), except what the user gave: a User-Agent and --header
+# lines, which replace the profile's (#136).
+_FORWARDED = frozenset({"referer", "if-none-match", "if-modified-since", "cookie"})
 
 # Per-target header values, set before any other header so a user's still wins (#157).
 # curl_cffi 0.17's chrome131_android (the chrome_android alias) sends sec-ch-ua-mobile: ?0
@@ -79,6 +80,20 @@ def _head(curl) -> tuple[int, dict[str, str]]:
     return curl.getinfo(CurlInfo.RESPONSE_CODE), head
 
 
+class _SetCookies:
+    """curl_cffi's response headers as http.cookiejar reads them (get_all): every line of a
+    name, repeated ones apart, as its latin-1 wire bytes, the jar's byte model (curl_cffi
+    decodes them as UTF-8 when they all are)."""
+
+    def __init__(self, headers):
+        self._headers = headers
+
+    def get_all(self, name, default=None):
+        name = name.lower().encode("latin-1")
+        return [v.decode("latin-1") for k, v in self._headers.raw
+                if k.lower() == name and v is not None] or default
+
+
 class CurlCffiMissing(RuntimeError):
     """curl_cffi is not installed: raised by the first session, wherever it opens."""
 
@@ -89,7 +104,9 @@ def _default_session_factory(impersonate: str, timeout: float):
         from curl_cffi import requests as cffi_requests
     except ImportError as exc:
         raise CurlCffiMissing(_MISSING) from exc
-    return cffi_requests.Session(impersonate=impersonate, curl_options={
+    # discard_cookies: curl_cffi keeps no cookie, so each request starts curl's engine empty
+    # and, with no redirect followed, every Cookie on the wire is the run's jar's (#152)
+    return cffi_requests.Session(impersonate=impersonate, discard_cookies=True, curl_options={
         # HTTP/2 over TLS only: on http:// a browser never offers curl's h2c upgrade (#156)
         CurlOpt.HTTP_VERSION: CurlHttpVersion.V2TLS,
         CurlOpt.HTTP_CONTENT_DECODING: 0,  # the raw body: Fetcher.get decodes it, bounded
@@ -163,6 +180,9 @@ class CurlCffiFetcher(Fetcher):
                                    proxy_auth=self._proxy_auth, timeout=None,
                                    allow_redirects=False, content_callback=write)
         except Exception as exc:  # curl transport error -> inherited retry path
+            got = getattr(exc, "response", None)  # curl_cffi's: what came, the headers too
+            if got is not None:
+                self._take_cookies(parts, target, _SetCookies(got.headers))
             if stopped:
                 return (*stopped, None)
             if size > MAX_BODY_BYTES:
@@ -171,6 +191,7 @@ class CurlCffiFetcher(Fetcher):
             if self._proxy:  # curl quotes a proxy URL it cannot use (credentials are not in it)
                 msg = msg.replace(self._proxy, redact_url(self._proxy))
             raise OSError(msg) from exc
+        self._take_cookies(parts, target, _SetCookies(resp.headers))
         hdrs = {k.lower(): v for k, v in resp.headers.items()}
         if stop is not None and stopped is None and stop(resp.status_code, hdrs):
             return resp.status_code, hdrs, None  # no chunk came: asked once it ended

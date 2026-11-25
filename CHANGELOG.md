@@ -420,6 +420,11 @@ stays `0.0.0.dev0`.
   `\relates` symbol). A group page without member sections keeps one record.
   ([ADR-0009](https://github.com/lorenzoervedosa/dograpper/blob/main/docs/adr/0009-api-reference-symbol-records.md),
   [#187](https://github.com/lorenzoervedosa/dograpper/issues/187))
+- `download --downloader fire-engine` keeps a site's cookies for the run in one
+  jar, bound to the start URL's host and shared by every connection, as the
+  `httrack` jar is, instead of `curl_cffi`'s own per-connection store: a
+  cookie of another host, or one that jar refuses (a `Secure` one over plain
+  http), is no longer sent back. ([#152])
 
 ### Removed
 
@@ -718,3 +723,4 @@ stays `0.0.0.dev0`.
 [#171]: https://github.com/lorenzoervedosa/dograpper/issues/171
 [#195]: https://github.com/lorenzoervedosa/dograpper/issues/195
 [#211]: https://github.com/lorenzoervedosa/dograpper/issues/211
+[#152]: https://github.com/lorenzoervedosa/dograpper/issues/152

@@ -11,6 +11,7 @@ import click
 from ..lib.fire_engine.fetcher import CurlCffiFetcher, CurlCffiMissing
 from ..lib.manifest import Manifest
 from ._httrack_profile import run_profile
+from ._run_jar import RunJar
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,9 @@ def _front_failed(discovered: bool, challenged: bool) -> str:
 def run_fire_engine(url, output, depth, delay, include_extensions, headless, verbose,
                     policy_kw, from_config, discover, filters, previous: Manifest | None = None,
                     *, proxy, impersonate):
-    """run_profile over a curl_cffi transport, an update when `previous` is given. Returns
-    (downloaded, kept unchanged, report lines, file -> URL fetched, file -> record)."""
+    """run_profile over a curl_cffi transport, an update when `previous` is given; the
+    transport keeps cookies in the run's jar alone (#152). Returns (downloaded, kept
+    unchanged, report lines, file -> URL fetched, file -> record)."""
     if headless:
         raise click.ClickException(
             "fire-engine: --headless is not supported (it runs its own "
@@ -44,12 +46,17 @@ def run_fire_engine(url, output, depth, delay, include_extensions, headless, ver
         logger.warning("fire-engine: the User-Agent you gave replaces the %s profile's and "
                        "drops its sec-ch-ua client hints; the TLS fingerprint stays %s's.",
                        impersonate, impersonate)
+
+    def make_fetcher(policy):  # past run_profile's usage checks
+        _, jar = run.open(policy)
+        return CurlCffiFetcher(policy, proxy=proxy, impersonate=impersonate,
+                               user_agent=policy_kw.get('user_agent'), cookies=jar)
+
     try:  # curl_cffi is imported by the first GET: robots.txt, or discovery under --no-robots
-        return run_profile(
-            "fire-engine",
-            lambda policy: CurlCffiFetcher(policy, proxy=proxy, impersonate=impersonate,
-                                           user_agent=policy_kw.get('user_agent')),
-            url, output, depth, delay, include_extensions, verbose, policy_kw, from_config,
-            discover, filters, previous, front_failed=_front_failed, fallback=_SPA_MSG)
+        with RunJar(url, None, "", False, always=True) as run:
+            return run_profile(
+                "fire-engine", make_fetcher, url, output, depth, delay, include_extensions,
+                verbose, policy_kw, from_config, discover, filters, previous,
+                front_failed=_front_failed, fallback=_SPA_MSG)
     except CurlCffiMissing as e:
         raise click.ClickException(str(e))
