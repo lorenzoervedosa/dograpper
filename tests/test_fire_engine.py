@@ -1004,3 +1004,33 @@ def test_real_the_identity_probe_fails_loud_without_a_user_agent():
     present: never Chromium's own in its place."""
     with pytest.raises(RuntimeError, match="identity probe recorded no User-Agent"):
         real_fetcher(user_agent="   ").probe_identity()
+
+
+def test_the_identity_probe_listens_on_loopback_alone(monkeypatch):
+    """The probe's listener binds 127.0.0.1, never every interface: no other machine can
+    reach it (adversarial review 1 of #152, S3-2)."""
+    bound, create_server = [], socket.create_server
+    monkeypatch.setattr(socket, "create_server",
+                        lambda address, *a, **kw: bound.append(address)
+                        or create_server(address, *a, **kw))
+    session = _ProbeSession(b"GET / HTTP/1.1\r\nUser-Agent: X/1\r\n\r\n")
+    fetcher = CurlCffiFetcher(build_policy(timeout=1), session_factory=lambda imp, t: session)
+
+    assert fetcher.probe_identity() == {"user-agent": "X/1"}
+    assert bound == [("127.0.0.1", 0)]
+
+
+def test_real_the_identity_probe_ignores_the_environments_proxy(server, monkeypatch):
+    """libcurl reads http_proxy, HTTPS_PROXY and ALL_PROXY on its own; the probe is a local
+    request, so no proxy of the environment sees it, as no --proxy does (S3-2)."""
+    pytest.importorskip("curl_cffi")
+    base, _, seen = server
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, base)
+        monkeypatch.setenv(name.upper(), base)
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    fetcher = CurlCffiFetcher(build_policy(timeout=2))
+
+    assert "Chrome/" in fetcher.probe_identity()["user-agent"]
+    assert seen == []
