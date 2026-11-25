@@ -135,7 +135,9 @@ Entry format:
   - Under fire-engine the run always has a jar: without `--cookies FILE` or a login, one of the run's alone, bound to the start host. The cookies a site sets keep going back within the run, as curl_cffi's own store did before it was turned off.
   - The window presents the probed client hints through Playwright's `extra_http_headers`, beside `user_agent`. `navigator.userAgentData` stays Chromium's, recorded in `docs/DEBT.md`. The proposal went to the wave's integrator.
   - The probe sends the crawl's own header set (`_curl_headers()`: target values, explicit User-Agent, `--header` lines), in a fresh session of the same target, through no proxy, the environment's included. What it records is what the crawl sends, by construction.
-  - `RunJar` takes the fire-engine differences as two arguments, `identity` and `always`, instead of a second copy for the profile.
+  - `RunJar` takes the fire-engine differences as two arguments, `probe` and `always`, instead of a second copy for the profile.
+  - Under fire-engine an empty User-Agent (`--user-agent ''`, `--header 'User-Agent:'`) beside `--browser-login` is a usage error (exit 2). The crawl would send none, and a window cannot present that: Playwright fell back to Chromium's own User-Agent without a word.
+  - The window does not go through `--proxy`. The spec does not ask for it; the README says so, and `docs/DEBT.md` records the gap.
   - The ADR-0011 amendments are written in Portuguese, the language of that file.
 - **Why:**
   - The brief makes the run's jar the only place cookies are kept. With no jar outside the two flags, fire-engine would have stopped sending back any session cookie a site sets mid-run.
@@ -144,7 +146,10 @@ Entry format:
   - no jar without the flags: a silent regression for sites that need their session cookie within a run;
   - the CDP `Emulation.setUserAgentOverride` with `userAgentMetadata`: Chromium-only, per page, and the metadata would have to be rebuilt from the header text;
   - a probe that leaves out the `--header` lines: the window would then present something other than what the crawl sends whenever a hint comes from `--header`.
-- **Pending:** the integrator's answer on the client-hints proposal (sent 2026-11-25).
+- **Pending:** for the maintainer, through the wave's integrator:
+  - the client-hints proposal (sent 2026-11-25);
+  - whether a fire-engine run without the flags keeps its jar. It does here, and that differs from httrack, where such a run has no jar. It also narrows what goes back compared with curl_cffi's own store: no cookie of another host, and no `Secure` one over plain http;
+  - whether the window should go through `--proxy`, for a clearance cookie tied to the IP address.
 
 ## 2026-11-25 — Wave 3 closed: 13 issues in 3 PRs (#194, #196, #197)
 
