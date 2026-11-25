@@ -21,11 +21,15 @@ _SOLVER_MSG = ("fire-engine: the site challenged the request even with a browser
                "TLS fingerprint. --browser-login lets you pass the challenge in a browser "
                "window (with --cookies FILE, for the next runs too); or try --proxy with a "
                "different IP, or --downloader wget.")
+_RELOGIN_MSG = ("fire-engine: the site still challenged the request after the browser "
+                "login: the window's session did not pass the challenge. Run "
+                "--browser-login again and press Enter once the site's own page shows; "
+                "or try --proxy with a different IP, or --downloader wget.")
 
 
-def _front_failed(discovered: bool, challenged: bool) -> str:
+def _front_failed(discovered: bool, challenged: bool, logged_in: bool = False) -> str:
     if challenged:
-        return _SOLVER_MSG
+        return _RELOGIN_MSG if logged_in else _SOLVER_MSG
     where = "every seed URL" if discovered else "the start URL"
     return (f"fire-engine: {where} was blocked by robots.txt, redirected out of scope "
             "or failed (see the report above).")
@@ -66,6 +70,7 @@ def run_fire_engine(url, output, depth, delay, include_extensions, headless, ver
             return run_profile(
                 "fire-engine", make_fetcher, url, output, depth, delay, include_extensions,
                 verbose, policy_kw, from_config, discover, filters, previous,
-                front_failed=_front_failed, fallback=_SPA_MSG)
+                front_failed=lambda d, c: _front_failed(d, c, browser_login),
+                fallback=_SPA_MSG)
     except CurlCffiMissing as e:
         raise click.ClickException(str(e))

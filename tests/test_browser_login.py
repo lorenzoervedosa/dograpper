@@ -354,3 +354,15 @@ def test_fire_engine_probe_that_cannot_listen_exits_1_in_one_line(site, headed, 
     assert ("fire-engine: the identity probe on 127.0.0.1 failed: OSError: [Errno 99] "
             "Cannot assign requested address") in res.output
     assert launched == [] and log == []
+
+
+def test_fire_engine_challenged_after_the_login_says_so(guarded, monkeypatch, tmp_path):
+    """A run that already used --browser-login, and still meets the challenge, is told the
+    window's session did not pass it, not to use the flag it used (adversarial review 1 of
+    #152, S3-6)."""
+    base, log = guarded
+    _playwright(monkeypatch, log, [])  # the person pressed Enter before passing it
+    res = fire(base, tmp_path / "m", "--browser-login", "--retries", "0")
+    assert res.exit_code == 1
+    assert "after the browser login" in res.output
+    assert "--browser-login lets you" not in res.output and "--proxy" in res.output

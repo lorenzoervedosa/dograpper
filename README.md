@@ -825,7 +825,8 @@ usage error (exit 2) under any other downloader. If the site still challenges th
 browser fingerprint, the run exits 1 and suggests `--browser-login`, which
 lets you pass the challenge yourself in a browser window ("Browser login"
 above; with `--cookies FILE`, for later runs too), `--proxy` with a different
-IP, or `--downloader wget`
+IP, or `--downloader wget`; after a `--browser-login`, it says instead that the
+window's session did not pass the challenge, and to log in again
 ([ADR-0011](docs/adr/0011-fire-engine-downloader.md)). Automatic challenge or
 CAPTCHA solving is a non-goal. robots.txt, the pacing flags and the update
 mode ("Updates" above) apply exactly as under `httrack`.

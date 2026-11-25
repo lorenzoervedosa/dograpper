@@ -334,7 +334,8 @@ stays `0.0.0.dev0`.
   accepted there and is what the window presents (an empty or blank one exits
   2: a window always sends one). A start URL still challenged
   under the browser fingerprint now suggests `--browser-login` instead of
-  saying a solver is planned. `--browser-headers` stays httrack-only. ([#152],
+  saying a solver is planned (after a login, it says the window's session did
+  not pass). `--browser-headers` stays httrack-only. ([#152],
   [ADR-0011](https://github.com/lorenzoervedosa/dograpper/blob/main/docs/adr/0011-fire-engine-downloader.md))
 
 ### Changed
