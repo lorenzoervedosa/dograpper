@@ -8,7 +8,7 @@ import logging
 
 import click
 
-from ..lib.fire_engine.fetcher import CurlCffiFetcher, CurlCffiMissing
+from ..lib.fire_engine.fetcher import CurlCffiFetcher, CurlCffiMissing, split_proxy
 from ..lib.manifest import Manifest
 from ._httrack_profile import config_note, run_profile
 from ._run_jar import RunJar
@@ -38,8 +38,8 @@ def run_fire_engine(url, output, depth, delay, include_extensions, headless, ver
     """run_profile over a curl_cffi transport, an update when `previous` is given. `cookies`
     and `browser_login` are run_httrack's (#152): the transport keeps cookies in the run's
     jar alone, and the login window presents the transport's identity (its probe), never
-    replacing it. Returns (downloaded, kept unchanged, report lines, file -> URL fetched,
-    file -> record)."""
+    replacing it, through the same --proxy. Returns (downloaded, kept unchanged, report
+    lines, file -> URL fetched, file -> record)."""
     if headless:
         raise click.ClickException(
             "fire-engine: --headless is not supported (it runs its own "
@@ -54,7 +54,8 @@ def run_fire_engine(url, output, depth, delay, include_extensions, headless, ver
         fetcher = CurlCffiFetcher(policy, proxy=proxy, impersonate=impersonate,
                                   user_agent=policy_kw.get('user_agent'))
         # the window presents the fetcher's identity: the jar comes after the fetcher
-        _, fetcher.cookies = run.open(policy, probe=fetcher.probe_identity)
+        _, fetcher.cookies = run.open(policy, probe=fetcher.probe_identity,
+                                      proxy=split_proxy(proxy) if proxy else None)
         return fetcher
 
     # curl_cffi is imported by the first session: the login's probe, robots.txt, or

@@ -267,12 +267,14 @@ def test_fire_engine_without_the_login_exits_1_suggesting_it(guarded, tmp_path):
 def test_fire_engine_login_through_a_proxy_keeps_its_credentials_out(server, monkeypatch,
                                                                      tmp_path, caplog):
     """The `server` fixture is the forward proxy: the run's requests reach the site through
-    it, and its credentials appear nowhere the run writes or logs. The probe never uses it
-    (test_fire_engine.py), nor does the window (README, "Browser login")."""
+    it, the window is opened through it too, with the credentials apart from the URL (a
+    clearance cookie may be tied to the IP address), and they appear nowhere the run writes
+    or logs. The probe never uses it (test_fire_engine.py)."""
     proxy, script, _ = server
     site = "http://docs.example.invalid"
     log = _guard(script, site)
-    _playwright(monkeypatch, log, [{**CLEARANCE, "domain": "docs.example.invalid"}])
+    _, browser, _ = _playwright(monkeypatch, log,
+                                [{**CLEARANCE, "domain": "docs.example.invalid"}])
     out = tmp_path / "m"
     caplog.set_level(logging.DEBUG)
 
@@ -281,6 +283,8 @@ def test_fire_engine_login_through_a_proxy_keeps_its_credentials_out(server, mon
 
     assert res.exit_code == 0, res.output
     assert {h["cookie"] for _, h in log} == {"cf_clearance=CL34R"}
+    assert browser.new_context.call_args.kwargs["proxy"] == {
+        "server": proxy, "username": "user", "password": "s3cret"}
     shown = (res.output + caplog.text + (out / ".dograpper-manifest.json").read_text()
              + (out / "hts-changes.json").read_text())
     assert "s3cret" not in shown and "CL34R" not in shown

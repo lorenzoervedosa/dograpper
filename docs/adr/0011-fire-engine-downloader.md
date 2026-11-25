@@ -233,9 +233,10 @@ Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
   `sec-ch-ua` (medido no Chromium 145 headless). Resíduo aceito: o JavaScript
   da página lê em `navigator.userAgentData` as marcas do Chromium, e com um
   User-Agent explícito a janela manda os hints do Chromium, que o crawl não
-  manda (`docs/DEBT.md`). A janela também não passa pelo `--proxy`: um
-  cookie de liberação preso ao IP pode não valer para o crawl que passa por
-  ele (`docs/DEBT.md`).
+  manda (`docs/DEBT.md`). A janela sai pelo mesmo `--proxy` do crawl, porque
+  um cookie de liberação pode estar preso ao IP; as credenciais vão ao
+  Playwright separadas da URL, como `split_proxy()` as dá ao curl (decisão do
+  mantenedor, 2026-11-25).
 - **User-Agent.** Sob o `fire-engine`, `--user-agent` ou `--header
   'User-Agent: …'` junto de `--browser-login` é aceito, e a janela o
   apresenta; sob o `httrack` continua exit 2, porque lá o User-Agent da

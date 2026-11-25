@@ -328,7 +328,8 @@ stays `0.0.0.dev0`.
   every `Set-Cookie` of every response goes into it. The login window presents
   the identity the crawl sends: one request to a throwaway listener on
   127.0.0.1 (no proxy, nothing logged) records the `--impersonate` profile's
-  User-Agent and `sec-ch-ua*` client hints, and the window sends them; the run
+  User-Agent and `sec-ch-ua*` client hints, and the window sends them, through
+  `--proxy` when one is given; the run
   keeps its own User-Agent, so `--user-agent` beside `--browser-login` is
   accepted there and is what the window presents (an empty one exits 2: a
   window always sends one). A start URL still challenged

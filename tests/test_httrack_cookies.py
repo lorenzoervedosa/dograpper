@@ -472,7 +472,7 @@ def test_an_idn_start_host_binds_the_jar_in_its_wire_form(tmp_path, monkeypatch,
     from dograpper.commands._run_jar import RunJar
     path = tmp_path / "cookies.txt"
     path.write_text("xn--bcher-kva.example\tFALSE\t/\tFALSE\t0\tf\t1\n")
-    monkeypatch.setattr(_run_jar, "run_browser_login", lambda url, wait, identity: (
+    monkeypatch.setattr(_run_jar, "run_browser_login", lambda url, wait, identity, proxy: (
         [{"name": "l", "value": "1", "domain": "xn--bcher-kva.example", "path": "/",
           "expires": -1, "httpOnly": False, "secure": False}], "UA/1"))
     _, jar = RunJar("https://bücher.example:8443/docs/", str(path), "", login).open(

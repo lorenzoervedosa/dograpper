@@ -56,20 +56,21 @@ class RunJar:
         self._host = _wire_hostname(url)  # the jar's cookies go to the start host alone
         self.jar: Jar | None = None
 
-    def open(self, policy: HttrackPolicy, probe=None) -> tuple[HttrackPolicy, Jar | None]:
+    def open(self, policy: HttrackPolicy, probe=None, proxy=None
+             ) -> tuple[HttrackPolicy, Jar | None]:
         """Load the --cookies file (a bad line is exit 2, naming its number, never its
         content), then run the login: its cookies go into the jar over the file's. Without
         `probe` (httrack) the browser's User-Agent goes into the policy; with it
         (fire-engine, #152), a callable returning the transport's identity headers, the
-        window presents those and the policy keeps its own. Returns (the policy, the jar or
-        None)."""
+        window presents those and the policy keeps its own; `proxy` (fire-engine's, as
+        split_proxy() gives it) is the window's. Returns (the policy, the jar or None)."""
         jar = self._load()
         if jar is None and (self._login or self._always):
             jar = Jar(None, self._host)  # no FILE: the run's alone
         if self._login:
             try:
                 found, agent = run_browser_login(self._url, _press_enter,
-                                                 probe() if probe else None)
+                                                 probe() if probe else None, proxy)
             except RuntimeError as e:  # Playwright, Chromium or a display missing
                 raise click.ClickException(str(e))
             except ValueError as e:  # check_value: a User-Agent no header line can carry
