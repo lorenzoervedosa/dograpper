@@ -436,7 +436,8 @@ stays `0.0.0.dev0`.
   jar, bound to the start URL's host and shared by every connection, as the
   `httrack` jar is, instead of `curl_cffi`'s own per-connection store: a
   cookie of another host, or one that jar refuses (a `Secure` one over plain
-  http), is no longer sent back. ([#152])
+  http), is no longer sent back. ([#152],
+  [ADR-0011](https://github.com/lorenzoervedosa/dograpper/blob/main/docs/adr/0011-fire-engine-downloader.md))
 
 ### Removed
 

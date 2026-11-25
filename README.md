@@ -684,6 +684,8 @@ tied to the User-Agent that got them, so the run and the window share one:
   profile with `--cookies FILE`. The page's JavaScript still reads Chromium's
   own brands in `navigator.userAgentData`, and with an explicit User-Agent the
   window sends Chromium's own client hints, which the crawl does not send.
+  The window does not go through `--proxy`: a site that ties its clearance
+  cookie to the IP address may not take it from the crawl's proxy.
 
 `--delay` (ms) also applies. Deviations from HTTrack, deliberate because they
 protect the corpus:

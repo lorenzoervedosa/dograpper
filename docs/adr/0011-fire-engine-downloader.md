@@ -31,7 +31,13 @@ fetch por origem:
 2. **Proxy fornecido pelo usuário**, opcional, com escalonamento quando a
    origem é bloqueada. dograpper não embarca pool de proxies: as URLs vêm de
    flag/variável de ambiente do usuário.
-3. **Resolução manual de desafio em navegador real** (human-in-the-loop): com
+3. **Resolução manual de desafio em navegador real** (human-in-the-loop): quando
+   um desafio persiste, abre um navegador visível para o usuário resolver; a
+   sessão validada (cookies, UA, client-hints) é reaproveitada pelas demais
+   requisições da mesma origem e persistida entre execuções. (Substituído em
+   2026-11-25 pela emenda a seguir, #152.)
+
+   **Emenda de 2026-11-25:** com
    `--browser-login`, um navegador visível abre no start URL no início da
    execução, antes do primeiro pedido (não quando um desafio persiste), e o
    usuário resolve o desafio, ou faz login, à mão. Os cookies da janela entram
@@ -41,8 +47,8 @@ fetch por origem:
    listener descartável em 127.0.0.1), ou do `--user-agent` explícito; o
    User-Agent do navegador nunca substitui o do perfil. A persistência entre
    execuções é opt-in, pelo `--cookies FILE` (lido no início, regravado no fim,
-   dono-só quando novo); o User-Agent não é persistido. (Emenda de 2026-11-25,
-   decisões do mantenedor no #152.)
+   dono-só quando novo); o User-Agent não é persistido. (Decisões do
+   mantenedor no #152; detalhes na seção "Login no navegador e cookies".)
 
 Restrições inegociáveis:
 
@@ -76,9 +82,9 @@ e cada fatia é um PR próprio, começando pelo caso observado:
    detecção de desafio Cloudflare (reuso de `utils/challenge.py`); proxy único
    do usuário (sem escalonamento); resolução manual em navegador real.
 2. **Fatias seguintes, só quando um site real exigir:** escalonamento/rotação
-   de proxy, cache compartilhado, detecção de outros WAFs. A persistência de
-   sessão entre execuções saiu desta lista: chegou com o item 3, pelo
-   `--cookies FILE` (#152).
+   de proxy, persistência de sessão entre execuções, cache compartilhado,
+   detecção de outros WAFs. (Em 2026-11-25 a persistência de sessão saiu
+   desta lista: chegou com o item 3, pelo `--cookies FILE`, #152.)
 
 ## Fatia 2 (#130)
 
@@ -227,7 +233,9 @@ Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
   `sec-ch-ua` (medido no Chromium 145 headless). Resíduo aceito: o JavaScript
   da página lê em `navigator.userAgentData` as marcas do Chromium, e com um
   User-Agent explícito a janela manda os hints do Chromium, que o crawl não
-  manda (`docs/DEBT.md`).
+  manda (`docs/DEBT.md`). A janela também não passa pelo `--proxy`: um
+  cookie de liberação preso ao IP pode não valer para o crawl que passa por
+  ele (`docs/DEBT.md`).
 - **User-Agent.** Sob o `fire-engine`, `--user-agent` ou `--header
   'User-Agent: …'` junto de `--browser-login` é aceito, e a janela o
   apresenta; sob o `httrack` continua exit 2, porque lá o User-Agent da
@@ -252,7 +260,7 @@ quando o start URL (ou toda URL semeada) continua desafiado mesmo com o
 fingerprint de navegador, a execução falha alto (exit 1) e a mensagem manda
 tentar `--proxy` com outro IP ou `--downloader wget`; uma página desafiada no
 meio do crawl só entra no relatório. A decisão continua valendo; falta a fatia
-que a entrega.
+que a entrega. (Substituído em 2026-11-25 pela atualização acima.)
 
 ## Consequências
 
@@ -263,3 +271,5 @@ que a entrega.
 - O perfil `httrack` e o `wget` não mudam.
 - A persistência de sessão e o cache compartilhado, quando chegarem, não podem
   colidir com o `.dograpper-manifest.json` nem com o PR3 (#78) do `httrack`.
+  A de sessão chegou em 2026-11-25 como o `--cookies FILE` (#152): um arquivo
+  do usuário, à parte do manifest, o mesmo jar do `httrack`.
