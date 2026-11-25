@@ -92,7 +92,7 @@ Entradas abaixo, uma seção `##` por termo.
 ## client hints (`sec-ch-ua*`)
 **Em uma frase:** headers que um navegador Chromium manda dizendo a própria marca e versão (`sec-ch-ua`), se é celular (`sec-ch-ua-mobile`) e o sistema (`sec-ch-ua-platform`), repetindo em campos separados o que o User-Agent diz numa frase só.
 **Analogia:** um crachá com nome, cargo e setor ao lado do cartão de visita; quem compara os dois percebe quando não batem.
-**Onde apareceu:** `lib/fire_engine/fetcher.py` (`_CLIENT_HINTS`, `_TARGET_HEADERS`), #136 e #157, 2026-11-20.
+**Onde apareceu:** `lib/fire_engine/fetcher.py` (`_CLIENT_HINTS`, `_TARGET_HEADERS`), #136 e #157, 2026-11-20; a janela do `--browser-login` sob fire-engine os apresenta, vindos da sonda local (`_presenting()` em `lib/playwright_crawl.py`, #152, 2026-11-25).
 **Por que importa pra decisão:** com um `--user-agent` próprio, os hints do perfil diriam outro navegador; por isso o dograpper os derruba, e troca pelo `?1` o `?0` que o alvo Android do `curl_cffi` manda.
 **Nível:** 🆕 novo
 

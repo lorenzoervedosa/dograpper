@@ -15,6 +15,8 @@ transfer when it says so, before any of the body is kept.
 imported lazily, only when a session is first created.
 """
 import math
+import socket
+import threading
 from urllib.parse import unquote, urlunsplit
 
 from ...utils.http_headers import merge_headers
@@ -36,6 +38,10 @@ _TARGET_HEADERS = {target: {"sec-ch-ua-mobile": "?1"}
 
 # The profile's client hints, which describe its own User-Agent: an explicit one drops them (#136)
 _CLIENT_HINTS = ("sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")
+
+# What --browser-login's window presents of the transport's identity (#152)
+_IDENTITY = ("user-agent", *_CLIENT_HINTS)
+_HEAD_MAX = 64 * 1024  # the probe listener reads no more of a request head
 
 _WRITE_ABORT = 0xFFFFFFFF  # libcurl's CURL_WRITEFUNC_ERROR: the writer stops the transfer
 
@@ -78,6 +84,25 @@ def _head(curl) -> tuple[int, dict[str, str]]:
     if length >= 0:
         head["content-length"] = str(length)
     return curl.getinfo(CurlInfo.RESPONSE_CODE), head
+
+
+def _take_one_head(lsock, heads) -> None:
+    """The probe listener: the head of one request into `heads`, answered 204; never logged.
+    A closed or silent socket ends it with `heads` empty."""
+    try:
+        conn, _ = lsock.accept()
+        with conn:
+            conn.settimeout(lsock.gettimeout())
+            head = b""
+            while b"\r\n\r\n" not in head and len(head) < _HEAD_MAX:
+                got = conn.recv(_HEAD_MAX)
+                if not got:
+                    break
+                head += got
+            heads.append(head)
+            conn.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+    except OSError:
+        pass
 
 
 class _SetCookies:
@@ -141,12 +166,9 @@ class CurlCffiFetcher(Fetcher):
                                                                self.policy.timeout)
         return session
 
-    def _request(self, key, parts, target, headers, stop=None):
-        self._acquire(conn=True)  # connection-rate pacing, as the stdlib path does
-        # Rebuild the URL from the IDNA host (no userinfo), as the stdlib path puts on the
-        # wire, so curl targets exactly what the scope/robots checks validated.
-        netloc = wire_host(parts)  # the port included; ValueError on a host the checks reject
-        url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
+    def _curl_headers(self, headers) -> dict:
+        """The header lines curl gets for a request whose httrack headers are `headers`;
+        a None value drops the profile's line of that name."""
         # each layer replaces a same-named header of the one before; the user's --header last
         pairs = merge_headers(_TARGET_HEADERS.get(self._impersonate, {}).items(),
                               [(k, v) for k, v in headers if k.lower() in _FORWARDED])
@@ -154,7 +176,43 @@ class CurlCffiFetcher(Fetcher):
             pairs = merge_headers(pairs, [("User-Agent", self._user_agent or None),
                                           # None: curl_cffi drops the profile's line
                                           *((hint, None) for hint in _CLIENT_HINTS)])
-        req_headers = dict(merge_headers(pairs, self.policy.headers))
+        return dict(merge_headers(pairs, self.policy.headers))
+
+    def identity(self) -> dict[str, str]:
+        """The User-Agent and sec-ch-ua* hints this transport's requests carry (lowercase
+        names; one it does not send is absent), for the --browser-login window (#152). No
+        impersonate target exposes its User-Agent, so one request goes, in a fresh session of
+        the same target and through no proxy (the environment's neither), to a throwaway
+        listener on 127.0.0.1, which keeps the request's headers in memory alone."""
+        heads = []
+        with socket.create_server(("127.0.0.1", 0)) as lsock:
+            lsock.settimeout(self.policy.timeout)
+            listener = threading.Thread(target=_take_one_head, args=(lsock, heads),
+                                        daemon=True)
+            listener.start()
+            session = self._session_factory(self._impersonate, self.policy.timeout)
+            try:
+                session.request("GET", f"http://127.0.0.1:{lsock.getsockname()[1]}/",
+                                headers=self._curl_headers(()), proxies={"all": ""},
+                                timeout=None, allow_redirects=False)
+            except Exception as exc:
+                raise RuntimeError(f"fire-engine: the identity probe on 127.0.0.1 failed: "
+                                   f"{type(exc).__name__}: {exc}") from None
+            listener.join()
+        if not heads:
+            raise RuntimeError("fire-engine: the identity probe on 127.0.0.1 got no request")
+        lines = heads[0].decode("latin-1").split("\r\n")[1:]
+        sent = {name.strip().lower(): value.strip()
+                for name, sep, value in (line.partition(":") for line in lines) if sep}
+        return {name: sent[name] for name in _IDENTITY if name in sent}
+
+    def _request(self, key, parts, target, headers, stop=None):
+        self._acquire(conn=True)  # connection-rate pacing, as the stdlib path does
+        # Rebuild the URL from the IDNA host (no userinfo), as the stdlib path puts on the
+        # wire, so curl targets exactly what the scope/robots checks validated.
+        netloc = wire_host(parts)  # the port included; ValueError on a host the checks reject
+        url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
+        req_headers = self._curl_headers(headers)
         proxies = ({"http": self._proxy, "https": self._proxy}
                    if self._proxy else None)
         session = self._session()  # outside the try: a missing curl_cffi is no transport error

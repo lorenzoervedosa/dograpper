@@ -1,11 +1,10 @@
 """The cookie jar of one run of the httrack engine's profiles: --cookies (#169) and
---browser-login (#171), and fire-engine's (#152).
+--browser-login (#171; fire-engine, #152).
 
-`run_httrack` (_httrack_profile.py) opens it in its fetcher factory, past the run's usage
-checks and before the first request, and closes it when the run ends, a failed one
-included: the jar goes back to the --cookies file then (HTTrack -%K). `run_fire_engine`
-(_fire_engine_profile.py) opens one too: the curl_cffi transport keeps cookies nowhere
-else (#152).
+`run_httrack` (_httrack_profile.py) and `run_fire_engine` (_fire_engine_profile.py) open it
+in their fetcher factory, past the run's usage checks and before the first request, and
+close it when the run ends, a failed one included: the jar goes back to the --cookies file
+then (HTTrack -%K).
 """
 
 import dataclasses
@@ -57,22 +56,26 @@ class RunJar:
         self._host = _wire_hostname(url)  # the jar's cookies go to the start host alone
         self.jar: Jar | None = None
 
-    def open(self, policy: HttrackPolicy) -> tuple[HttrackPolicy, Jar | None]:
+    def open(self, policy: HttrackPolicy, identity=None) -> tuple[HttrackPolicy, Jar | None]:
         """Load the --cookies file (a bad line is exit 2, naming its number, never its
-        content), then run the login: its cookies go into the jar over the file's, and its
-        User-Agent into the policy. Returns (the policy, the jar or None)."""
+        content), then run the login: its cookies go into the jar over the file's. Without
+        `identity` (httrack) the browser's User-Agent goes into the policy; with it
+        (fire-engine, #152), a callable giving the transport's identity headers, the window
+        presents those and the policy keeps its own. Returns (the policy, the jar or None)."""
         jar = self._load()
         if jar is None and (self._login or self._always):
             jar = Jar(None, self._host)  # no FILE: the run's alone
         if self._login:
             try:
-                found, agent = run_browser_login(self._url, _press_enter)
+                found, agent = run_browser_login(self._url, _press_enter,
+                                                 identity() if identity else None)
             except RuntimeError as e:  # Playwright, Chromium or a display missing
                 raise click.ClickException(str(e))
             except ValueError as e:  # check_value: a User-Agent no header line can carry
                 raise click.ClickException(f"--browser-login: {e}")
             jar.merge(found)
-            policy = dataclasses.replace(policy, user_agent=agent)
+            if identity is None:
+                policy = dataclasses.replace(policy, user_agent=agent)
         self.jar = jar
         return policy, jar
 

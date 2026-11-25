@@ -302,8 +302,8 @@ stays `0.0.0.dev0`.
   owner-only (`0600`), an existing one keeps its mode. A `--header 'Cookie: …'`
   line wins over the jar; under the browser pass the jar goes into the browser
   and comes back merged. Cookie values never reach the logs, the report or the
-  manifest. `--cookies` under `--downloader wget` or `fire-engine` exits 2, as
-  does a malformed line in the file. ([#169])
+  manifest. `--cookies` under `--downloader wget` exits 2, as does a malformed
+  line in the file. ([#169])
 - `download --downloader httrack --browser-headers` / `--no-browser-headers`
   (and `sync`, and `"browser-headers"` in `.dograpper.json`), as HTTrack
   `-%Q`, on by default. With a `--user-agent` naming Chrome or Edge 108+ or
@@ -320,9 +320,20 @@ stays `0.0.0.dev0`.
   (with `--cookies FILE`, the cookies are saved there for reuse). No
   CAPTCHA-solving service is involved. Without Playwright, a display or a
   terminal to press Enter in, the run exits 1 naming the fix; beside
-  `--user-agent` or `--header 'User-Agent: …'`, or under `--downloader wget` or
-  `fire-engine`, it exits 2. A challenged start URL's error now suggests the
-  flag. ([#171])
+  `--user-agent` or `--header 'User-Agent: …'`, or under `--downloader wget`,
+  it exits 2. A challenged start URL's error now suggests the flag. ([#171])
+- `download --downloader fire-engine --cookies FILE` and `--browser-login` (and
+  `sync`, and the same `.dograpper.json` keys), as under `httrack`, with the
+  run's jar as the only place cookies are kept: every `Cookie` sent comes from it and
+  every `Set-Cookie` of every response goes into it. The login window presents
+  the identity the crawl sends: one request to a throwaway listener on
+  127.0.0.1 (no proxy, nothing logged) records the `--impersonate` profile's
+  User-Agent and `sec-ch-ua*` client hints, and the window sends them; the run
+  keeps its own User-Agent, so `--user-agent` beside `--browser-login` is
+  accepted there and is what the window presents. A start URL still challenged
+  under the browser fingerprint now suggests `--browser-login` instead of
+  saying a solver is planned. `--browser-headers` stays httrack-only. ([#152],
+  [ADR-0011](https://github.com/lorenzoervedosa/dograpper/blob/main/docs/adr/0011-fire-engine-downloader.md))
 
 ### Changed
 

@@ -553,16 +553,17 @@ command line, or set away from its default in `.dograpper.json`). Their
 | `--updatehack` | off | Keep a recorded non-page file when a `200` announces its size (HTTrack `-%s`, see "Update hacks") |
 | `--do-not-recatch` | off | Leave a recorded non-page file erased since empty instead of fetching it (HTTrack `-%n`) |
 | `--changes` | off | Write `hts-changes.json` in `-o`: what this run left new, changed, unchanged or gone (HTTrack `-%d`, see "Change report") |
+| `--cookies FILE` | — | Netscape cookies.txt jar, read before the run and written back at its end (HTTrack `-%K`, see "Cookies") |
+| `--browser-login` | off | Log in, or pass a challenge, in a browser window before the run, which then uses that browser's cookies, and under `httrack` its User-Agent (see "Browser login") |
 
-`[httrack]` flags: `httrack` only, so an error under `--downloader wget` and
+`[httrack]` flag: `httrack` only, so an error under `--downloader wget` and
 under `fire-engine` alike, on the command line or set away from its default in
-`.dograpper.json`:
+`.dograpper.json` (under `fire-engine` the identity is the impersonated
+browser's):
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--cookies FILE` | — | Netscape cookies.txt jar, read before the run and written back at its end (HTTrack `-%K`, see "Cookies") |
 | `--browser-headers` / `--no-browser-headers` | on | Send what the browser `--user-agent` names sends (HTTrack `-%Q`, see "Browser headers") |
-| `--browser-login` | off | Log in, or pass a challenge, in a browser window before the run, which then uses that browser's cookies and User-Agent (see "Browser login") |
 
 **Request headers (`--header`, HTTrack `-%X`).** `--header 'Name: value'`,
 repeatable, or a `"header"` list in `.dograpper.json` (a list given on the
@@ -655,18 +656,33 @@ file as its page. A `--header 'Origin: …'` line replaces it.
 behind a challenge, that a person completes in a browser. Before any request of
 the run, dograpper opens a Chromium window on the start URL; you log in or pass
 the challenge there yourself, then press Enter in the terminal. The run then
-uses that browser's cookies (they go into the jar, see "Cookies") and its own
-User-Agent, on every request, robots.txt and discovery included; with
+uses that browser's cookies (they go into the jar, see "Cookies") on every
+request, robots.txt and discovery included; with
 `--cookies FILE` the cookies are also written to `FILE` (owner-only when it is
 new), so later runs, on a machine without a display too, reuse them with
 `--cookies FILE` alone. dograpper solves nothing itself, and uses no
-CAPTCHA-solving service: a person does it in the window. The site's cookies are
-tied to that browser's User-Agent, so `--user-agent` (even `''`) or a `--header
-'User-Agent: …'` beside `--browser-login` is a usage error (exit 2). It needs
+CAPTCHA-solving service: a person does it in the window. It needs
 Playwright (`uv sync --extra headless`, then `dograpper doctor --install`) and
 a display: without either, or with no terminal to press Enter in, the run
 exits 1 before any request, naming the fix. When the start URL, or every seed,
-is challenged, the error suggests `--browser-login`.
+is challenged, the error suggests `--browser-login`. The site's cookies may be
+tied to the User-Agent that got them, so the run and the window share one:
+
+- Under `httrack`, it is the browser's own: the run sends it on every request,
+  and `--user-agent` (even `''`) or a `--header 'User-Agent: …'` beside
+  `--browser-login` is a usage error (exit 2).
+- Under `fire-engine`, it is the run's: the window presents the identity the
+  crawl sends. Before the window opens, one request with the same
+  `--impersonate` profile goes to a throwaway listener on 127.0.0.1 (no
+  network, no proxy, nothing logged), which records the `User-Agent` and the
+  `sec-ch-ua`, `sec-ch-ua-mobile` and `sec-ch-ua-platform` client hints that
+  profile sends; the window sends that User-Agent, and those hints on each of
+  its requests. A `--user-agent` or `--header 'User-Agent: …'` is accepted:
+  the window presents it, and the crawl sends it. A cookie tied to the
+  User-Agent thus stays valid for the crawl, and for a later run of the same
+  profile with `--cookies FILE`. The page's JavaScript still reads Chromium's
+  own brands in `navigator.userAgentData`, and with an explicit User-Agent the
+  window sends Chromium's own client hints, which the crawl does not send.
 
 `--delay` (ms) also applies. Deviations from HTTrack, deliberate because they
 protect the corpus:
@@ -801,8 +817,10 @@ this extra, so `fire-engine` needs a source install. `--headless` is rejected
 exits 1 pointing at `--downloader wget --headless`, since the profile runs no
 JavaScript. `--proxy`, or an `--impersonate` other than the default, is a
 usage error (exit 2) under any other downloader. If the site still challenges the request after the
-browser fingerprint, the run exits 1 and suggests `--proxy` with a different
-IP or `--downloader wget`; a manual-login browser solver is planned
+browser fingerprint, the run exits 1 and suggests `--browser-login`, which
+lets you pass the challenge yourself in a browser window ("Browser login"
+above; with `--cookies FILE`, for later runs too), `--proxy` with a different
+IP, or `--downloader wget`
 ([ADR-0011](docs/adr/0011-fire-engine-downloader.md)). Automatic challenge or
 CAPTCHA solving is a non-goal. robots.txt, the pacing flags and the update
 mode ("Updates" above) apply exactly as under `httrack`.
@@ -1619,8 +1637,8 @@ dograpper sync <url> -o <dir> [options]
 | `--include-extensions` | — | `html,md,txt` | Allowed extensions, comma-separated (passed to `download`) |
 | `--filter` | — | *(none)* | URL rule, repeatable (passed to `download`; see [URL filters](#url-filters---filter)) |
 | `--downloader` | — | `wget` | `wget` \| `httrack` \| `fire-engine` (passed to `download`; see [Downloader profiles](#downloader-profiles)) |
-| `[httrack, fire-engine]` flags | — | see [Downloader profiles](#downloader-profiles) | `--user-agent`, `--header`, `--no-robots`, `--connections`, `--max-conn-rate`, `--max-bandwidth`, `--timeout`, `--retries`, `--max-links`, `--max-retry-after`, `--disable-security-limits`, `--no-parse-scripts`, `--no-extended-parsing`, `--cache`, `--updatehack`, `--do-not-recatch`, `--changes` (passed to `download`) |
-| `[httrack]` flags | — | see [Downloader profiles](#downloader-profiles) | `--cookies`, `--browser-headers`, `--browser-login` (passed to `download`) |
+| `[httrack, fire-engine]` flags | — | see [Downloader profiles](#downloader-profiles) | `--user-agent`, `--header`, `--cookies`, `--browser-login`, `--no-robots`, `--connections`, `--max-conn-rate`, `--max-bandwidth`, `--timeout`, `--retries`, `--max-links`, `--max-retry-after`, `--disable-security-limits`, `--no-parse-scripts`, `--no-extended-parsing`, `--cache`, `--updatehack`, `--do-not-recatch`, `--changes` (passed to `download`) |
+| `[httrack]` flag | — | see [Downloader profiles](#downloader-profiles) | `--browser-headers` (passed to `download`) |
 | `[fire-engine]` flags | — | see [Downloader profiles](#downloader-profiles) | `--proxy`, `--impersonate` (passed to `download`) |
 | `--max-words-per-chunk` | — | `500000` | Word limit (passed to `pack`) |
 | `--max-chunks` | — | `50` | Chunk limit (passed to `pack`) |
@@ -1867,8 +1885,8 @@ Stop the server with Ctrl+C.
 | 1 | doctor --install | download, SHA256 verification, or the chromium install step failed | retry, check network/proxy |
 | 1 | doctor --check-system-libs | `ldd` not found on this system | install `ldd` (usually part of `libc-bin`) |
 | 1 | download / crawl | chromium not installed, or any other crawl failure | run `dograpper doctor --install` |
-| 1 | download --downloader httrack / fire-engine | every seed, or the start URL of the crawl (or of `httrack --headless`'s Playwright crawl), refused/challenged; `fire-engine`: `--headless`, a result that looks client-rendered, or no `fire-engine` extra | retry later, switch to `--downloader wget`, change network (`fire-engine`: `--proxy`), or install the extra |
-| 2 | download / sync | an invalid `--header` (see "Request headers"), a `--user-agent` with CR, LF or NUL, or the User-Agent given both by `--user-agent` and by `--header`; a malformed line in the `--cookies` file; `--browser-login` beside `--user-agent` or `--header 'User-Agent: …'`; a `[httrack]` flag (`--cookies`, `--browser-headers`, `--browser-login`) under any downloader but `httrack`; a `[httrack, fire-engine]` flag under `--downloader wget`, `--proxy` or a non-default `--impersonate` without `--downloader fire-engine`, `--cache`/`--updatehack`/`--do-not-recatch`/`--changes` with `--downloader httrack --headless`, or an invalid `--filter` rule | fix the flags |
+| 1 | download --downloader httrack / fire-engine | every seed, or the start URL of the crawl (or of `httrack --headless`'s Playwright crawl), refused/challenged; `fire-engine`: `--headless`, a result that looks client-rendered, or no `fire-engine` extra | retry later, pass the challenge with `--browser-login`, switch to `--downloader wget`, change network (`fire-engine`: `--proxy`), or install the extra |
+| 2 | download / sync | an invalid `--header` (see "Request headers"), a `--user-agent` with CR, LF or NUL, or the User-Agent given both by `--user-agent` and by `--header`; a malformed line in the `--cookies` file; `--browser-login` beside `--user-agent` or `--header 'User-Agent: …'` under `--downloader httrack`; the `[httrack]` flag (`--browser-headers`) under any downloader but `httrack`; a `[httrack, fire-engine]` flag under `--downloader wget`, `--proxy` or a non-default `--impersonate` without `--downloader fire-engine`, `--cache`/`--updatehack`/`--do-not-recatch`/`--changes` with `--downloader httrack --headless`, or an invalid `--filter` rule | fix the flags |
 | 1 | pack --context-header --manifest | the manifest named with `--manifest` is missing or cannot be loaded | fix the path, or re-run `dograpper download` to rewrite the manifest |
 | 1 | pack --layout page | `pages/` exists in the output directory without `INDEX.md`, or a page file cannot be written | move that `pages/` away or pick another `--output`; free space or fix permissions |
 | 2 | pack --layout page | a chunk-only setting, `--bundle`, `--for-queries`, `--format jsonl`, `--api-records` or `--dedup` other than `off` | drop the setting, or use `--layout chunk` |

@@ -38,6 +38,24 @@ Entry format, one heading per check:
   - the second run reaches the same pages with no new login.
 - ⏳ **pending**
 
+## Real headed login with `--browser-login` under fire-engine (#152, 2026-11-25)
+
+- **Due:** after #152 merges.
+- **Why manual:**
+  - the window must present the impersonated identity to a real WAF: the User-Agent and `sec-ch-ua*` hints the local probe recorded;
+  - CI has no browser or display, and the tests drive Playwright doubles against a local server that stands in for the challenge.
+- **How:**
+  1. Pick a site that challenges `--downloader fire-engine` even with the browser fingerprint (exit 1, the message suggests `--browser-login`) and that you may mirror.
+  2. Run `uv run dograpper download <start-url> --downloader fire-engine --browser-login --cookies ./cookies.txt -o ./mirror -d 1`.
+  3. Pass the challenge in the window that opens. Before pressing Enter, open `chrome://version` in a new tab of that window, or the browser's developer tools, and note the User-Agent. Then press Enter in the terminal.
+  4. Run again without `--browser-login`, with `--cookies ./cookies.txt` only and the same `--impersonate`.
+- **Pass when:**
+  - the window's User-Agent is the impersonated profile's (`Chrome/<the curl_cffi version>`, not the installed Chromium's);
+  - the first run mirrors the challenged pages;
+  - `cookies.txt` holds the clearance cookie, with no cookie value printed in the terminal or the report;
+  - the second run passes the challenge with the saved cookie and no window.
+- ⏳ **pending**
+
 ## Report the `chrome131_android` mobile client hint upstream (#157, 2026-11-20)
 
 - **Due:** now.

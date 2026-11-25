@@ -896,6 +896,36 @@ def test_real_a_transfer_stopped_at_the_headers_still_feeds_the_jar(server):
     assert res.stopped and jar.header(base + "/") == "u=1"
 
 
+# -- the identity probe of --browser-login (#152) -------------------------------------------
+
+@pytest.mark.parametrize("kw", [{}, {"impersonate": "chrome_android"},
+                                {"user_agent": FIREFOX_UA}],
+                         ids=["chrome", "chrome_android", "user-agent"])
+def test_real_the_identity_probe_records_what_the_crawl_sends(server, kw):
+    """No impersonate target exposes its User-Agent: a request to a throwaway listener on
+    127.0.0.1 records it, with the hints, exactly as the crawl's requests carry them."""
+    base, script, _ = server
+    log = []
+    script["/p"] = recorded(log, (200, {}, b""))
+    fetcher = real_fetcher(**kw)
+
+    probed = fetcher.identity()
+    fetcher.get(base + "/p", kind="navigate")
+
+    sent = {k.lower(): v for k, v in log[0].items()
+            if k.lower() in ("user-agent", *CLIENT_HINTS)}
+    assert probed == sent and "Mozilla/5.0" in probed["user-agent"]
+    assert ("sec-ch-ua" in probed) == ("user_agent" not in kw)
+    assert len(log) == 1  # the probe never reaches the site
+
+
+def test_real_the_identity_probe_goes_through_no_proxy(server):
+    """The probe is a local request: neither --proxy nor its credentials see it."""
+    base, _, seen = server
+    fetcher = real_fetcher(proxy=base.replace("http://", "http://user:pw@"))
+    assert "Chrome/" in fetcher.identity()["user-agent"]
+    assert seen == []
+
 
 def test_real_download_keeps_the_sites_cookies_for_the_run_alone(server, tmp_path):
     """No --cookies, no login: the run still has a jar, the only place the transport keeps

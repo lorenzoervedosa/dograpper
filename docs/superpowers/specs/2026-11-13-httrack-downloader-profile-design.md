@@ -606,6 +606,12 @@ Defaults mirror HTTrack 3.51 unless the line says **deviation**.
     in its exit-1 message (§5.4).
   - Nothing solves a challenge automatically, and no CAPTCHA-solving service
     is used: a person completes it in the window.
+  - Under `fire-engine` (#152, ADR-0011) the same login runs, with the run's
+    jar as the only place the transport keeps cookies, except for the
+    User-Agent: the window presents the transport's identity, the User-Agent
+    and `sec-ch-ua*` hints a local probe records
+    (`CurlCffiFetcher.identity()`), or the explicit `--user-agent`, which is
+    accepted there; the browser's own never becomes the policy's.
 - **Fail loud:**
   - a profile flag (`--user-agent`, `--no-robots` and every tunable in §5.3,
     shared with `fire-engine`) combined with `--downloader wget` is a usage
