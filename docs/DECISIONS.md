@@ -132,12 +132,12 @@ Entry format:
 ## 2026-11-25 — fire-engine browser login and cookies (#152)
 
 - **Decision:**
-  - Under fire-engine the run always has a jar: without `--cookies FILE` or a login, one of the run's alone, bound to the start host. The cookies a site sets keep going back within the run, as curl_cffi's own store did before it was turned off.
-  - The window presents the probed client hints through Playwright's `extra_http_headers`, beside `user_agent`. `navigator.userAgentData` stays Chromium's, recorded in `docs/DEBT.md`. The proposal went to the wave's integrator.
+  - Under fire-engine the run always has a jar: without `--cookies FILE` or a login, one of the run's alone, bound to the start host. The cookies a site sets keep going back within the run, as curl_cffi's own store did before it was turned off. Confirmed by the maintainer (2026-11-25), with the difference from httrack (where such a run has no jar) and the narrower set that goes back (no cookie of another host, no `Secure` one over plain http).
+  - The window presents the probed client hints through Playwright's `extra_http_headers`, beside `user_agent`. `navigator.userAgentData` stays Chromium's, recorded in `docs/DEBT.md`, and the CDP override stays out of scope. Accepted by the maintainer (2026-11-25).
   - The probe sends the crawl's own header set (`_curl_headers()`: target values, explicit User-Agent, `--header` lines), in a fresh session of the same target, through no proxy, the environment's included. What it records is what the crawl sends, by construction.
   - `RunJar` takes the fire-engine differences as two arguments, `probe` and `always`, instead of a second copy for the profile.
   - Under fire-engine an empty User-Agent (`--user-agent ''`, `--header 'User-Agent:'`) beside `--browser-login` is a usage error (exit 2). The crawl would send none, and a window cannot present that: Playwright fell back to Chromium's own User-Agent without a word.
-  - The window does not go through `--proxy`. The spec does not ask for it; the README says so, and `docs/DEBT.md` records the gap.
+  - The window goes through the crawl's `--proxy`, its credentials passed to Playwright apart from the URL (`split_proxy()`), since a clearance cookie may be tied to the IP address. The lane first left this as a documented gap; the maintainer chose to fix it in the same lane (2026-11-25).
   - The ADR-0011 amendments are written in Portuguese, the language of that file.
 - **Why:**
   - The brief makes the run's jar the only place cookies are kept. With no jar outside the two flags, fire-engine would have stopped sending back any session cookie a site sets mid-run.
@@ -146,10 +146,7 @@ Entry format:
   - no jar without the flags: a silent regression for sites that need their session cookie within a run;
   - the CDP `Emulation.setUserAgentOverride` with `userAgentMetadata`: Chromium-only, per page, and the metadata would have to be rebuilt from the header text;
   - a probe that leaves out the `--header` lines: the window would then present something other than what the crawl sends whenever a hint comes from `--header`.
-- **Pending:** for the maintainer, through the wave's integrator:
-  - the client-hints proposal (sent 2026-11-25);
-  - whether a fire-engine run without the flags keeps its jar. It does here, and that differs from httrack, where such a run has no jar. It also narrows what goes back compared with curl_cffi's own store: no cookie of another host, and no `Secure` one over plain http;
-  - whether the window should go through `--proxy`, for a clearance cookie tied to the IP address.
+- **Pending:** none. The three questions of the lane's report were answered by the maintainer through the wave's integrator, 2026-11-25, and are also on #152.
 
 ## 2026-11-25 — Wave 3 closed: 13 issues in 3 PRs (#194, #196, #197)
 
