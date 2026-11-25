@@ -86,23 +86,24 @@ def _head(curl) -> tuple[int, dict[str, str]]:
     return curl.getinfo(CurlInfo.RESPONSE_CODE), head
 
 
-def _take_one_head(lsock, heads) -> None:
-    """The probe listener: the head of one request into `heads`, answered 204; never logged.
-    A closed or silent socket ends it with `heads` empty."""
+def _take_one_head(lsock, got: dict) -> None:
+    """The probe listener: what came of one request's head into got["head"], answered 204,
+    or the socket's error into got["error"], for the caller to fail loud with; never
+    logged."""
     try:
         conn, _ = lsock.accept()
         with conn:
             conn.settimeout(lsock.gettimeout())
             head = b""
             while b"\r\n\r\n" not in head and len(head) < _HEAD_MAX:
-                got = conn.recv(_HEAD_MAX)
-                if not got:
+                chunk = conn.recv(_HEAD_MAX)
+                if not chunk:
                     break
-                head += got
-            heads.append(head)
+                head += chunk
+            got["head"] = head
             conn.sendall(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
-    except OSError:
-        pass
+    except OSError as exc:
+        got["error"] = exc
 
 
 class _SetCookies:
@@ -184,11 +185,10 @@ class CurlCffiFetcher(Fetcher):
         impersonate target exposes its User-Agent, so one request goes, in a fresh session of
         the same target and through no proxy (the environment's neither), to a throwaway
         listener on 127.0.0.1, which keeps the request's headers in memory alone."""
-        heads = []
+        got = {}
         with socket.create_server(("127.0.0.1", 0)) as lsock:
             lsock.settimeout(self.policy.timeout)
-            listener = threading.Thread(target=_take_one_head, args=(lsock, heads),
-                                        daemon=True)
+            listener = threading.Thread(target=_take_one_head, args=(lsock, got), daemon=True)
             listener.start()
             session = self._session_factory(self._impersonate, self.policy.timeout)
             try:
@@ -198,10 +198,15 @@ class CurlCffiFetcher(Fetcher):
             except Exception as exc:
                 raise RuntimeError(f"fire-engine: the identity probe on 127.0.0.1 failed: "
                                    f"{type(exc).__name__}: {exc}") from None
+            finally:
+                session.close()
             listener.join()
-        if not heads:
-            raise RuntimeError("fire-engine: the identity probe on 127.0.0.1 got no request")
-        lines = heads[0].decode("latin-1").split("\r\n")[1:]
+        head = got.get("head", b"")
+        if b"\r\n\r\n" not in head:  # cut short, too long, or never sent: no identity
+            cause = got.get("error") or "the request head was incomplete"
+            raise RuntimeError("fire-engine: the identity probe on 127.0.0.1 got no whole "
+                               f"request ({cause})")
+        lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")[1:]
         sent = {name.strip().lower(): value.strip()
                 for name, sep, value in (line.partition(":") for line in lines) if sep}
         return {name: sent[name] for name in _IDENTITY if name in sent}

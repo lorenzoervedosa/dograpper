@@ -10,6 +10,7 @@ import email.message
 import gzip
 import json
 import logging
+import socket
 import sys
 import time
 from http.server import BaseHTTPRequestHandler
@@ -945,3 +946,30 @@ def test_real_download_keeps_the_sites_cookies_for_the_run_alone(server, tmp_pat
 
     assert result.exit_code == 0, result.output
     assert log[0]["Cookie"] == "s=1"
+
+
+class _ProbeSession:
+    """A session that sends the probe listener `head` (None: never connects), then closes."""
+
+    def __init__(self, head):
+        self.head, self.closed = head, False
+
+    def request(self, method, url, **kw):
+        if self.head is not None:
+            with socket.create_connection(("127.0.0.1", int(url.rsplit(":", 1)[1].strip("/")))) \
+                    as conn:
+                conn.sendall(self.head)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("head", [b"GET / HTTP/1.1\r\nUser-Agent: X/1", None],
+                         ids=["cut-short", "no-request"])
+def test_the_identity_probe_fails_loud_without_a_whole_request(head):
+    """A head cut short, or no request at all, is no identity: never a partial one."""
+    session = _ProbeSession(head)
+    fetcher = CurlCffiFetcher(build_policy(timeout=1), session_factory=lambda imp, t: session)
+    with pytest.raises(RuntimeError, match="identity probe on 127.0.0.1 got no whole request"):
+        fetcher.probe_identity()
+    assert session.closed
