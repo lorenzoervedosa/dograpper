@@ -560,3 +560,25 @@ class TestPlainRenderer:
         text = next(out.glob("*.txt")).read_text()
         for word in ("NS text", "SVG text", "IF text"):
             assert word in text
+
+
+class TestHeadingMarkersLeaveThePageTextAlone:
+    """U+E002/U+E003 mark headings inside render_plain only; a page's own are text (as on main)."""
+
+    HTML = "<h1>Top  x</h1><p>para  with &#xE002; pua</p><h2>Sub</h2><pre>ab</pre>"
+
+    def test_strip_html_plain_keeps_them(self):
+        assert strip_html(self.HTML) == (
+            "Top  x\n\npara  with  pua\n\nSub\n\n```\nab\n```")
+
+    def test_strip_html_markdown_keeps_them(self):
+        assert strip_html(self.HTML, markdown=True) == (
+            "# Top  x\n\npara  with  pua\n\n## Sub\n\n```\nab\n```")
+
+    def test_extract_with_headings_keeps_the_text_and_offsets_stay_exact(self):
+        doc = extract_with_headings(self.HTML)
+        assert doc.text == strip_html(self.HTML)
+        assert [(h.level, h.text, h.char_offset) for h in doc.headings] == [
+            (1, "Top  x", 0), (2, "Sub", 28)]
+        for h in doc.headings:
+            assert doc.text[h.char_offset:].startswith(h.text)

@@ -45,8 +45,9 @@ _LANG_CLASS = re.compile(r"(?:mw-highlight-lang-|language-|lang-|highlight-)([\w
 _NO_LANGUAGE = frozenset({"default", "none"})
 
 
-def _neutralize_marks(text: str) -> str:
-    return re.sub(f"[{_MARKS}]", "\ufffd", text)
+def _neutralize_marks(text: str, marks: str = _BR + _TAB) -> str:
+    """``text`` with each of ``marks`` replaced, one for one, by U+FFFD."""
+    return re.sub(f"[{marks}]", "\ufffd", text)
 
 
 def _code_language(attrs) -> str:
@@ -190,7 +191,7 @@ class HTMLStripper(HTMLParser):
         if self.pre.depth:
             self.pre.data(d)
         else:
-            self.text.append(_neutralize_marks(d))
+            self.text.append(d.replace(_BR, "\ufffd").replace(_TAB, "\ufffd"))
 
 
 def strip_html(text: str, markdown: bool = False, page: str = "") -> str:
@@ -223,8 +224,9 @@ def render_plain(text: str) -> tuple:
     plain = render_text([p for p in parts if type(p) is not _Mark])
     if not s.levels:
         return plain, []
-    # a marker character inside <pre> is page text: same count of characters, no longer a marker
-    marked = render_text([_Code(_neutralize_marks(p)) if type(p) is _Code else p for p in parts])
+    # a page's own marker characters are text, and only here: swapped one for one, so the count holds
+    marked = render_text([p if type(p) is _Mark else type(p)(_neutralize_marks(p, _HEAD + _HEAD_END))
+                          for p in parts], marked=True)
     ranks, seen = [], 0  # per marker: the non-whitespace characters before it
     for piece in re.split(f"[{_HEAD}{_HEAD_END}]", marked)[:-1]:
         seen += len(re.sub(r"\s+", "", piece))
@@ -255,20 +257,20 @@ def render_markdown(text: str, page: str = "") -> tuple:
     return _render(s.finish())
 
 
-def render_text(parts: list) -> str:
+def render_text(parts: list, marked: bool = False) -> str:
     """Join a parser's text output into clean text, one block per paragraph.
 
     ``<pre>`` blocks (from PreCapture) are kept verbatim as fenced blocks.
     """
-    return _render(parts)[0]
+    return _render(parts, marked)[0]
 
 
-def _render(parts: list) -> tuple:
+def _render(parts: list, marked: bool = False) -> tuple:
     """(text, headings): ``parts`` as text, and the (level, text, offset) of each heading."""
     blocks, headings, offset = [], [], 0
     for verbatim, run in groupby(_flatten(parts),
                                  key=lambda part: isinstance(part, (_Verbatim, _ListTree))):
-        for block in (run if verbatim else _prose_blocks(''.join(run))):
+        for block in (run if verbatim else _prose_blocks(''.join(run), marked)):
             if isinstance(block, _ListTree):
                 block = block.render()
             if isinstance(block, _Heading):
@@ -294,11 +296,12 @@ def _flatten(parts: list):
             stack.pop()
 
 
-def _prose_blocks(data: str) -> list:
+def _prose_blocks(data: str, marked: bool = False) -> list:
     # Unescape HTML entities that might be lingering
     # (an entity can decode to the marker here, so each piece is neutralized after decoding)
-    data = "".join(piece if i % 2 else _neutralize_marks(html.unescape(piece))
-                   for i, piece in enumerate(re.split(f"([{_MARKS}])", data)))
+    marks = _MARKS if marked else _BR + _TAB  # the heading markers are only there when ``marked``
+    data = "".join(piece if i % 2 else _neutralize_marks(html.unescape(piece), marks)
+                   for i, piece in enumerate(re.split(f"([{marks}])", data)))
     # Collapse 3+ newlines into exactly 2 (preserve block separators)
     data = re.sub(r'\n{3,}', '\n\n', data)
     # Within each block, collapse whitespace (but not across \n\n boundaries)
