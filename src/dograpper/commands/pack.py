@@ -6,22 +6,13 @@ import logging
 from datetime import datetime, timezone
 
 from ..utils.output import say
-from ._skip_pages import skip_pages
+from ._page_selection import PACK_STATE_FILENAME, commit_state, select_pages  # noqa: F401  (PACK_STATE_FILENAME: re-exported)
 from ..lib.config_loader import is_explicit, load_config
-from ..lib.ignore_parser import exclude_subtree, filter_files, normalize_extensions, split_by_extension
-from ..utils.challenge import find_challenge_files
-from ..utils.error_page import find_error_page_files
-from ..utils.redirect_stub import find_redirect_stub_files
+from ..lib.ignore_parser import normalize_extensions
 from ..lib.chunker import chunk_by_size, chunk_by_semantic, write_chunks, chunk_id, is_html, read_source_text
 from ..utils.word_counter import count_words
 
 logger = logging.getLogger(__name__)
-
-# State of the corpus as of the last successful pack, written next to the
-# chunks it describes. It cannot be the download manifest: `download` rewrites
-# that file after downloading, so it always reflects the current tree and
-# would report "nothing changed" on the very run that needs packing.
-PACK_STATE_FILENAME = "pack_state.json"
 
 FORMATS = ['txt', 'md', 'jsonl']
 
@@ -331,99 +322,16 @@ def pack(ctx: click.Context, input_dir: str, output: str, max_words_per_chunk: i
             "--output is the same directory as INPUT_DIR; pack would read its own output. "
             "Use a subdirectory or another path.")
 
-    # 3. List all files
-    # The queries file drives the ordering; it is never corpus content,
-    # even when it lives inside INPUT_DIR.
-    queries_realpath = os.path.realpath(for_queries_path) if for_queries_path else None
-    all_files = []
-    for root, _, files in os.walk(input_dir):
-        for f in files:
-            fpath = os.path.join(root, f)
-            if queries_realpath and os.path.realpath(fpath) == queries_realpath:
-                continue
-            all_files.append(fpath)
-    all_files, own_output_files = exclude_subtree(all_files, output_dir)
-    if own_output_files:
-        say(f"Excluded own output directory: {own_output_files} file(s) under {output_dir}")
-
-    # 4. Check empty
-    if not all_files:
-        raise click.ClickException(f"No files found in {input_dir}. Did you run `download` first?")
-        
-    # 5. Filter
-    doc_files, skipped_types = split_by_extension(all_files, include_exts)
-    if skipped_types:
-        listing = ", ".join(f"{k} x{n}" for k, n in sorted(skipped_types.items()))
-        say(f"Skipped non-documentation files: "
-                   f"{sum(skipped_types.values())} ({listing}). "
-                   f"Use --include-extensions to pack other extensions.")
-    filtered_paths = filter_files(doc_files, ign_file, ign_inline, input_dir)
-    
-    # 6. Check empty after filter
-    if not filtered_paths:
-        raise click.ClickException("All files were excluded by ignore rules. Check your .docsignore or --ignore flags.")
-
-    # 6a. Bot-challenge interstitials saved instead of the real page: no content, so keep them out
-    challenge_paths = find_challenge_files(filtered_paths)
-    filtered_paths = skip_pages(
-        filtered_paths, challenge_paths, input_dir,
-        f"Warning: {len(challenge_paths)} bot-challenge page(s) skipped "
-        "(the source is missing their real content)",
-        "Every input file is a bot-challenge page; nothing to pack.")
-
-    # 6a-1. Saved HTTP error pages (404 Not Found...): same handling as the challenge pages above (#121)
-    error_paths = find_error_page_files(filtered_paths)
-    filtered_paths = skip_pages(
-        filtered_paths, error_paths, input_dir,
-        f"Warning: {len(error_paths)} saved HTTP error page(s) skipped "
-        "(the source is missing their real content)",
-        "Every input file is a saved HTTP error page; nothing to pack.")
-
-    # 6a-2. MediaWiki redirect aliases: the content of a page that is packed too, under another name (#88)
-    from ..utils.mediawiki import find_redirect_aliases
-    alias_paths = find_redirect_aliases(filtered_paths)
-    filtered_paths = skip_pages(
-        filtered_paths, alias_paths, input_dir,
-        f"Note: {len(alias_paths)} redirect alias page(s) skipped "
-        "(the page they redirect to is packed)")
-
-    # 6a-3. Redirect stubs (meta refresh + a line of text, e.g. rustdoc's re-export pages): no content of their own (#163)
-    stub_paths = find_redirect_stub_files(filtered_paths)
-    filtered_paths = skip_pages(
-        filtered_paths, stub_paths, input_dir,
-        f"Warning: {len(stub_paths)} redirect stub page(s) skipped "
-        "(they only redirect to another page)",
-        "Every input file is a redirect stub; nothing to pack.")
-
-    # 6b. Delta gate (opt-in, after filter, before dedup)
-    #
-    # The manifest diff decides WHETHER this run happens, not WHICH files it
-    # packs: a partial run renumbers chunks from 01 and overwrites the
-    # artifacts of the files it did not touch. See ADR-0008 / issue #39.
-    diff = None
-    current_state = None
-    if is_delta:
-        from ..lib.manifest import (
-            build_manifest, diff_manifests, load_manifest, narrow_diff_to_paths,
-        )
-
-        state_path = os.path.join(output_dir, PACK_STATE_FILENAME)
-        previous_state = load_manifest(state_path)
-        current_state = build_manifest(base_url="", output_dir=input_dir)
-        diff = narrow_diff_to_paths(
-            diff_manifests(previous_state, current_state),
-            current_state,
-            (os.path.relpath(f, input_dir).replace(os.sep, '/')
-             for f in filtered_paths),
-        )
-
-        logger.info(f"[delta] {len(filtered_paths)} files packed; "
-                     f"{len(diff.added)} added, {len(diff.modified)} modified, "
-                     f"{len(diff.removed)} removed")
-
-        if not (diff.added or diff.modified or diff.removed):
-            say("Delta: no files changed since last pack. Nothing to do.")
-            return
+    # 3-6b. Page selection (ignore rules, skip passes) and the --delta gate (ADR-0008 / issue #39)
+    selection = select_pages(
+        input_dir, output_dir, include_exts=include_exts, ignore_file=ign_file,
+        ignore_inline=ign_inline, queries_path=for_queries_path, delta=is_delta)
+    if selection.unchanged:
+        say("Delta: no files changed since last pack. Nothing to do.")
+        return
+    filtered_paths = selection.pages
+    alias_paths, stub_paths = selection.alias, selection.stub
+    diff = selection.diff
 
     # 6c. API reference records (opt-in, ADR-0009): split the recognised pages, report the rest
     api_split = None
@@ -606,8 +514,8 @@ def pack(ctx: click.Context, input_dir: str, output: str, max_words_per_chunk: i
         oversize = sum(1 for fs in file_stats if _effective_words(fs) > max_w)
 
         report_data = DryRunData(
-            total_files_found=len(all_files),
-            total_files_excluded=len(all_files) - len(filtered_paths),
+            total_files_found=selection.found,
+            total_files_excluded=selection.excluded,
             file_stats=file_stats,
             projected_chunks=generated_chunk_count,
             max_chunks=max_c,
@@ -751,19 +659,12 @@ def pack(ctx: click.Context, input_dir: str, output: str, max_words_per_chunk: i
         token_counts = count_chunk_tokens(
             chunks, output_dir, pref, fmt, t_encoding)
 
-    # 10f. Corpus state for the next delta run. Written last, so a run that
-    # dies partway through does not claim these files as packed (issue #39).
-    if is_delta and current_state is not None:
-        from ..lib.manifest import save_manifest
-
-        try:
-            save_manifest(current_state, state_path)
-        except OSError as e:
-            raise click.ClickException(f"Failed to save pack state to {state_path}: {e}")
+    # 10f. Corpus state for the next delta run, written last
+    commit_state(selection)
 
     # 11. Summary footprint calculation
     files_processed = sum(len(c.files) for c in chunks)
-    files_excluded = len(all_files) - len(filtered_paths)
+    files_excluded = selection.excluded
     total_words = sum(c.total_words for c in chunks)
     
     if generated_chunk_count > 0:
@@ -777,10 +678,10 @@ def pack(ctx: click.Context, input_dir: str, output: str, max_words_per_chunk: i
     say("\nPack complete:")
     say(f"  Files processed: {files_processed}")
     say(f"  Files excluded:  {files_excluded}")
-    if challenge_paths:
-        say(f"  Challenge pages: {len(challenge_paths)} (skipped, counted in Files excluded)")
-    if error_paths:
-        say(f"  Error pages:     {len(error_paths)} (skipped, counted in Files excluded)")
+    if selection.challenge:
+        say(f"  Challenge pages: {len(selection.challenge)} (skipped, counted in Files excluded)")
+    if selection.error:
+        say(f"  Error pages:     {len(selection.error)} (skipped, counted in Files excluded)")
     if alias_paths:
         say(f"  Redirect aliases: {len(alias_paths)} (skipped, counted in Files excluded)")
     if stub_paths:
