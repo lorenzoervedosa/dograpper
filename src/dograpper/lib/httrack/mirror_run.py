@@ -223,10 +223,10 @@ def relink(pages: Mapping[str, str], local: Mapping[str, str], report: RunReport
 
 class MirrorRun:
     """One pass of a walker over `output_dir`, an update of the `previous` run's mirror
-    when there is one. Every call may come from the walker's worker threads: the run state
-    and the report stay under `lock`, the one fetch_page records the report under, and a
-    write, or the wait for another thread's write of the same file, happens outside it.
-    The lock is reentrant: mirror_site handles each response under it (and so writes under
+    when there is one. Every call but finish(), made once they are done, may come from the
+    walker's worker threads: the run state and the report stay under `lock`, the one
+    fetch_page records the report under, and a write, or the wait for another thread's
+    write of the same file, happens outside it. The lock is reentrant: mirror_site handles each response under it (and so writes under
     it, on its one handling thread)."""
 
     def __init__(self, output_dir: str, policy: HttrackPolicy, previous: Manifest | None,
@@ -281,20 +281,27 @@ class MirrorRun:
     @property
     def saved_count(self) -> int:
         """How many URLs got a file so far, written or kept."""
-        return len(self._saved)
+        with self.lock:
+            return len(self._saved)
 
     def saved_to(self, url: str) -> str | None:
         """The file written or kept for `url` itself (not through its redirect)."""
-        return self._saved.get(url_key(url))
+        k = url_key(url)
+        with self.lock:
+            return self._saved.get(k)
 
     def moved(self, url: str, target: str) -> None:
         """`url` answered a redirect to `target`, which the walker queues as its own URL."""
-        self._moved[url_key(url)] = url_key(target)
+        k, t = url_key(url), url_key(target)
+        with self.lock:
+            self._moved[k] = t
 
     def asked(self, url: str) -> None:
         """A link asked for `url` (the URL the walker queued for its url_key): the file it
         leads to, itself or through redirects, may be recorded under it."""
-        self._asked.setdefault(url_key(url), set()).add(url)
+        k = url_key(url)
+        with self.lock:
+            self._asked.setdefault(k, set()).add(url)
 
     def keep(self, url: str, prev: Previous, *, requested: str | None = None) -> None:
         """`prev`'s file was kept for `url` (fetch_page's "kept"); `requested`: the URL whose
