@@ -30,6 +30,10 @@ _BR = "\ue000"
 # Same for the start of a table cell in plain text (#125): a tab, which text.split()
 # does not count as a word, where " | " would be one. md writes pipe tables instead.
 _TAB = "\ue001"
+# Start and end of a heading in the plain text, written only for render_plain(): they are
+# no whitespace, so they survive the collapse, and render_plain() drops them again.
+_HEAD, _HEAD_END = "\ue002", "\ue003"
+_MARKS = _BR + _TAB + _HEAD + _HEAD_END
 
 # Classes naming a code block's language: MediaWiki (mw-highlight-lang-*),
 # Prism / highlight.js (language-*), lang-* and Sphinx (highlight-*). The name
@@ -39,6 +43,10 @@ _LANG_CLASS = re.compile(r"(?:mw-highlight-lang-|language-|lang-|highlight-)([\w
 # Placeholders that name no language: Sphinx highlight-default, highlight-none
 # and Prism language-none.
 _NO_LANGUAGE = frozenset({"default", "none"})
+
+
+def _neutralize_marks(text: str) -> str:
+    return re.sub(f"[{_MARKS}]", "\ufffd", text)
 
 
 def _code_language(attrs) -> str:
@@ -63,6 +71,10 @@ class _Heading(_Verbatim):
 
 class _Block(_Verbatim):
     """A rendered Markdown table."""
+
+
+class _Mark(str):
+    """A heading marker in parser output (render_plain only)."""
 
 
 class _Link(str):
@@ -124,6 +136,7 @@ class PreCapture:
 
 class HTMLStripper(HTMLParser):
     cell_separator = True
+    mark_headings = False  # render_plain(): mark where each heading starts and ends
 
     def __init__(self):
         super().__init__()
@@ -134,10 +147,17 @@ class HTMLStripper(HTMLParser):
         self.ignore = False
         self.ignore_tags = {'script', 'style'}
         self.pre = PreCapture()
+        self.levels = []          # level of each marked heading, in order
+        self.heading_open = False
 
     def handle_starttag(self, tag, attrs):
         if tag in self.ignore_tags:
             self.ignore = True
+        elif tag in _HEADING_LEVELS and self.mark_headings and not self.ignore and not self.pre.depth:
+            self.end_heading()  # an omitted </hN>
+            self.text.append(_Mark(_HEAD))
+            self.levels.append(_HEADING_LEVELS[tag])
+            self.heading_open = True
         elif tag == "br" and not self.ignore and not self.pre.depth:
             self.text.append(_BR)
         elif tag in ("td", "th") and self.cell_separator and not self.ignore and not self.pre.depth:
@@ -154,8 +174,15 @@ class HTMLStripper(HTMLParser):
             code = self.pre.endtag(tag)
             if code:
                 self.text.append(code)
+            if tag in _HEADING_LEVELS and not self.pre.depth:
+                self.end_heading()
             if tag in BLOCK_TAGS and not self.pre.depth:
                 self.text.append("\n\n")
+
+    def end_heading(self):
+        if self.heading_open:
+            self.text.append(_Mark(_HEAD_END))
+            self.heading_open = False
 
     def handle_data(self, d):
         if self.ignore:
@@ -163,7 +190,7 @@ class HTMLStripper(HTMLParser):
         if self.pre.depth:
             self.pre.data(d)
         else:
-            self.text.append(d.replace(_BR, "\ufffd").replace(_TAB, "\ufffd"))
+            self.text.append(_neutralize_marks(d))
 
 
 def strip_html(text: str, markdown: bool = False, page: str = "") -> str:
@@ -177,6 +204,47 @@ def strip_html(text: str, markdown: bool = False, page: str = "") -> str:
     s = HTMLStripper()
     s.feed(text)
     return render_text(s.text + s.pre.close())
+
+
+def render_plain(text: str) -> tuple:
+    """``strip_html(text)``, and the (level, text, offset) of each heading, where the
+    offset is that of the heading's first character in the text.
+
+    The text is rendered without the heading markers, so it is byte for byte what
+    ``strip_html`` returns. The headings come from a second rendering with the markers
+    in: whitespace collapsing moves characters, so a marker's place is its count of
+    characters that are no whitespace, found again in the text.
+    """
+    s = HTMLStripper()
+    s.mark_headings = True
+    s.feed(text)
+    s.end_heading()
+    parts = s.text + s.pre.close()
+    plain = render_text([p for p in parts if type(p) is not _Mark])
+    if not s.levels:
+        return plain, []
+    marked = render_text(parts)
+    ranks, seen = [], 0  # per marker: the non-whitespace characters before it
+    for piece in re.split(f"[{_HEAD}{_HEAD_END}]", marked)[:-1]:
+        seen += len(re.sub(r"\s+", "", piece))
+        ranks.append(seen)
+    # the k-th non-whitespace character of the text, for the k wanted, in order
+    wanted = [k for start, end in zip(ranks[::2], ranks[1::2]) if end > start
+              for k in (start, end - 1)]
+    places, i, base = [], 0, 0
+    for run in re.finditer(r"\S+", plain):
+        size = run.end() - run.start()
+        while i < len(wanted) and wanted[i] < base + size:
+            places.append(run.start() + wanted[i] - base)
+            i += 1
+        base += size
+    headings = []
+    it = iter(places)
+    for level, start, end in zip(s.levels, ranks[::2], ranks[1::2]):
+        if end > start:
+            first, last = next(it), next(it)
+            headings.append((level, plain[first:last + 1], first))
+    return plain, headings
 
 
 def render_markdown(text: str, page: str = "") -> tuple:
@@ -228,8 +296,8 @@ def _flatten(parts: list):
 def _prose_blocks(data: str) -> list:
     # Unescape HTML entities that might be lingering
     # (an entity can decode to the marker here, so each piece is neutralized after decoding)
-    data = "".join(piece if i % 2 else html.unescape(piece).replace(_BR, "\ufffd").replace(_TAB, "\ufffd")
-                   for i, piece in enumerate(re.split(f"([{_BR}{_TAB}])", data)))
+    data = "".join(piece if i % 2 else _neutralize_marks(html.unescape(piece))
+                   for i, piece in enumerate(re.split(f"([{_MARKS}])", data)))
     # Collapse 3+ newlines into exactly 2 (preserve block separators)
     data = re.sub(r'\n{3,}', '\n\n', data)
     # Within each block, collapse whitespace (but not across \n\n boundaries)

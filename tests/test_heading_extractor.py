@@ -461,3 +461,100 @@ class TestContextHeaderCLI:
 
             assert result.exit_code == 0
             assert not os.path.exists(os.path.join(tmp, "out"))
+
+
+# ---------------------------------------------------------------------------
+# One plain-text renderer (#211)
+# ---------------------------------------------------------------------------
+
+import json
+import pytest
+
+from dograpper.utils.html_stripper import strip_html
+
+BR_TABLE = ("<p>Intro line one<br>line two after br.</p>"
+            "<table><tr><td>alpha</td><td>int</td></tr></table>")
+
+
+def _pack(tmp_path, html, *args):
+    src = tmp_path / "in"
+    src.mkdir(exist_ok=True)
+    (src / "page.html").write_text(html)
+    out = tmp_path / ("out" + str(len(list(tmp_path.iterdir()))))
+    result = CliRunner().invoke(pack, [str(src), "-o", str(out), *args],
+                                catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    return out
+
+
+class TestPlainRenderer:
+
+    @pytest.mark.parametrize("html", [
+        BR_TABLE,
+        "lead<h2>Bar</h2>tail",
+        "<h1>Top</h1><p>x<br>y</p><h2> Sec<br>Two </h2><h2></h2><p>z</p>",
+        "<h2>a<h3>b</h3>",
+        "<noscript>n</noscript><svg>s</svg><h2> &#xE002;q</h2>",
+        "<pre>code</pre><h2>After  pre</h2><script>x</script><h3>  </h3>",
+    ])
+    def test_text_is_strip_html_and_offsets_are_exact(self, html):
+        doc = extract_with_headings(html)
+        assert doc.text == strip_html(html)
+        for h in doc.headings:
+            assert doc.text[h.char_offset:].startswith(h.text)
+
+    def test_heading_text_is_rendered_form(self):
+        doc = extract_with_headings("<h2>Sec<br>Two</h2>")
+        assert [(h.level, h.text, h.char_offset) for h in doc.headings] == [(2, "Sec\nTwo", 0)]
+
+    @pytest.mark.parametrize("fmt,ext", [("jsonl", "jsonl"), ("txt", "txt")])
+    @pytest.mark.parametrize("flags", [["--score"], ["--context-header"],
+                                       ["--score", "--context-header"]])
+    def test_body_text_does_not_depend_on_flags(self, tmp_path, fmt, ext, flags):
+        def body(out):
+            text = "".join(p.read_text() for p in sorted(out.glob("*." + ext)))
+            if fmt == "jsonl":
+                return [json.loads(line)["content"] for line in text.splitlines()
+                        if line.startswith("{") and "content" in json.loads(line)]
+            return text.split("=== SOURCE: page.html ===")[-1].split("-->")[-1].strip()
+        plain = body(_pack(tmp_path, BR_TABLE, "--format", fmt))
+        flagged = body(_pack(tmp_path, BR_TABLE, "--format", fmt, *flags))
+        assert flagged == plain
+        assert "line oneline" not in str(flagged) and "alphaint" not in str(flagged)
+
+    def test_chunk_starting_at_heading_has_it_in_breadcrumb(self, tmp_path):
+        words = " ".join(["w"] * 20)
+        html = "<h1>Top</h1>" + "".join(
+            f"<h2>Sec{i}</h2><p>{words}</p>" for i in range(1, 5))
+        out = _pack(tmp_path, html, "--format", "jsonl", "--context-header",
+                    "--max-words-per-chunk", "25", "--strategy", "semantic")
+        records = [json.loads(line) for p in sorted(out.glob("*.jsonl"))
+                   for line in p.read_text().splitlines() if line.strip()]
+        starting = [r for r in records if r["content"].startswith(("Top", "Sec"))]
+        assert starting
+        for r in starting:
+            heading = r["content"].split("\n")[0]
+            assert r["breadcrumb"][-1] == heading
+
+    def test_header_word_count_matches_chunk_index_for_unsplit_page(self, tmp_path):
+        out = _pack(tmp_path, BR_TABLE, "--context-header", "--format", "txt")
+        text = next(out.glob("*.txt")).read_text()
+        header = json.loads(text.split("<!-- dograpper-context-v1\n")[1].split("\n-->")[0])
+        assert f"- page.html ({header['word_count']} words)" in text
+
+    def test_minified_table_md_and_txt_word_counts_agree(self, tmp_path):
+        counts = {}
+        for fmt in ("md", "txt"):
+            out = _pack(tmp_path, BR_TABLE, "--context-header", "--format", fmt)
+            text = next(out.glob("*." + fmt)).read_text()
+            counts[fmt] = json.loads(
+                text.split("<!-- dograpper-context-v1\n")[1].split("\n-->")[0])["word_count"]
+        assert counts["md"] == counts["txt"] == 9
+
+    def test_no_extract_keeps_noscript_svg_iframe_with_score(self, tmp_path):
+        html = ("<p>body</p><noscript>NS text</noscript><svg>SVG text</svg>"
+                "<iframe>IF text</iframe>")
+        out = _pack(tmp_path, html, "--no-extract", "--format", "txt", "--score")
+        text = next(out.glob("*.txt")).read_text()
+        for word in ("NS text", "SVG text", "IF text"):
+            assert word in text
