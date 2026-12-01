@@ -19,11 +19,11 @@ from urllib.parse import urlsplit
 from dograpper.lib.url_filter import UrlFilters
 from dograpper.utils.redact import first_line, redact_url
 
-from .crawl import (RunResponses, extension_set, fetch_page, record_of, relink, save_file, seed_redirect_ok,
-                    stamp)
+from .crawl import RunResponses, fetch_page, save_file, seed_redirect_ok
 from .fetcher import Fetcher
 from .links import page_links, url_key
 from .mirror import outside, rescope, skipped_by_extension, start_rule
+from .mirror_run import extension_set, record_of, relink, stamp
 from .naming import NameRegistry, mime_type
 from .policy import NAVIGATION, FetchMeta
 from .report import RunReport

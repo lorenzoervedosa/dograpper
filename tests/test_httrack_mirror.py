@@ -621,7 +621,7 @@ def test_scripts_are_scanned_for_links_as_httrack_does(server, tmp_path):
 
 def test_crawled_files_get_their_last_modified_time(server, tmp_path):
     """htscore.c:451-452, htsback.c:2119-2128: a crawled file is stamped with its recorded
-    Last-Modified once its links are rewritten (crawl.file_time)."""
+    Last-Modified once its links are rewritten (mirror_run.file_time)."""
     base, script, _ = server
     site(script, {
         "/": ({**HTML, "last-modified": "Mon, 01 Jan 2024 00:00:00 GMT"},
@@ -711,14 +711,14 @@ def test_a_kept_file_keeps_its_file_time_in_the_crawl(server, tmp_path):
 def test_crawl_report_lists_are_sorted(server, tmp_path, monkeypatch):
     """The report sorts each URL list, and the errors by URL then reason: the fetch,
     link-rewrite and file-time errors come out in one order, not the queue's."""
-    from dograpper.lib.httrack import crawl as crawl_mod
+    from dograpper.lib.httrack import mirror_run
     base, script, _ = server
     lm = {"last-modified": LM}
     site(script, {"/": ({**HTML, **lm}, page("b", "gone", "z.pdf", "http://z.invalid/",
                                              "a.pdf", "a", "http://a.invalid/")[1]),
                   "/a": ({**HTML, **lm}, b'<a href="b">b</a>'),
                   "/b": ({**HTML, **lm}, b"<p>b</p>")})
-    real = crawl_mod.rewrite_links
+    real = mirror_run.rewrite_links
 
     def rewrite(body, url, *a, **kw):
         if url.endswith("/a"):
@@ -727,8 +727,8 @@ def test_crawl_report_lists_are_sorted(server, tmp_path, monkeypatch):
 
     def refuse(path, times):
         raise PermissionError("read-only")
-    monkeypatch.setattr(crawl_mod, "rewrite_links", rewrite)
-    monkeypatch.setattr("dograpper.lib.httrack.crawl.os.utime", refuse)
+    monkeypatch.setattr(mirror_run, "rewrite_links", rewrite)
+    monkeypatch.setattr("dograpper.lib.httrack.mirror_run.os.utime", refuse)
     res, _ = crawl(f"{base}/", tmp_path)
     assert format_report(res.report, verbose=True) == [
         "Responses: 2xx=3, 3xx=0, 4xx=1, 5xx=0, error=0; retried: 0",

@@ -25,11 +25,11 @@ from dograpper.utils.progress import ProgressReporter
 from dograpper.utils.redact import redact_url
 
 from .changes import Changes
-from .crawl import (MAX_REDIRECTS, HttrackResult, RunResponses, Previous, extension_set, fetch_page,
-                    moved_request, previous_files, record_of, relink, reserve_names, save_file,
-                    sends, stamp, uncached)
+from .crawl import MAX_REDIRECTS, RunResponses, fetch_page, moved_request, save_file
 from .fetcher import Fetcher, same_host
 from .links import JS_MIMES, css_links, page_links, script_links, url_key
+from .mirror_run import (HttrackResult, Previous, extension_set, previous_files, record_of,
+                         relink, reserve_names, sends, stamp, uncached)
 from .naming import NameRegistry, mime_type, no_page, url_extension
 from .policy import NAVIGATION, FetchMeta, HttrackPolicy
 from .report import RunReport
@@ -52,7 +52,7 @@ class _Entry:
 def _revalidates(own: Previous | None, carried: Previous | None, mine: bool) -> tuple:
     """(prev, carry) of an _Entry: its own record, whose validators go on the hop after the
     redirect it was recorded through, else the record its redirect chain carried, when
-    this hop is the one whose name is that file's (`mine`, crawl.sends)."""
+    this hop is the one whose name is that file's (`mine`, mirror_run.sends)."""
     if own is not None:
         return own, (own if own.redirected else None)
     return (carried._replace(redirected=False) if carried and mine else None), carried

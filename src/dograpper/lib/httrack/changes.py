@@ -18,8 +18,8 @@ from dograpper.lib.manifest import Manifest
 from dograpper.utils.portable_names import resolve_under
 from dograpper.utils.redact import recordable_url
 
-from .crawl import _fsize, hypertext
 from .links import url_key
+from .payload import fsize, hypertext
 from .policy import _VERSION
 
 CHANGES_FILE = "hts-changes.json"  # htschanges.h HTS_CHANGES_FILE
@@ -82,7 +82,7 @@ class Changes:
     def overwriting(self, path: str) -> None:
         """A file is about to be written: its size and MD5 before, sampled once, "the last
         moment it exists" (hts_changes_notify, htschanges.c:268-296)."""
-        size = _fsize(path)
+        size = fsize(path)
         digest = _md5_file(path) if size >= 0 else None
         with self._lock:
             self._before.setdefault(path, (size, digest))
@@ -112,7 +112,7 @@ class Changes:
             if path in seen:
                 continue
             seen.add(path)
-            size = _fsize(path)
+            size = fsize(path)
             bucket, prev_size = "unchanged", size  # a file left alone (189-206)
             if path in written:
                 prev_size, prev_digest = self._before.get(path, (-1, None))
@@ -142,7 +142,7 @@ class Changes:
                 except ValueError:
                     tried = False
                 entries.append(("unchanged" if tried else "gone", "", self._rel(path),
-                                _fsize(path) if tried else -1, -1))
+                                fsize(path) if tried else -1, -1))
         counts = {b: sum(1 for e in entries if e[0] == b) for b in BUCKETS}
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         out = ['{\n  "schema": ', str(SCHEMA), ',\n  "generator": ', json_string(GENERATOR),
