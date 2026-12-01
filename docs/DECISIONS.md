@@ -47,8 +47,11 @@ Entry format:
   - `naming.py` cannot host the leaf: `HYPERTEXT` needs `links.JS_MIMES`, and `links` → `jsscan` → `naming` would close a cycle. `payload.py` also sorts after `mirror.py` in the nested tree, away from the `fetcher.py` line the #152 branch edits.
   - The `not files` term was implied: every seed refused means no write landed, because a write that lands returns "written".
   - The dict order is not observable: `build_manifest` walks the disk, and the profile merges the passes by key.
-  - Under the first-claim rule, the crawl differs only for a file written for one URL and then kept for another. That takes an edited manifest naming one file for two URLs. There the old crawl counted the file kept, with its old record and no stamp.
-  - The issue's spec (`docs/superpowers/specs/2026-11-13-httrack-downloader-profile-design.md`) is unchanged: no behaviour or deviation changed.
+  - Under the first-claim rule, the crawl's output changes in one case: an edited manifest links one file to two URLs (e.g. `/a.html` and `/%61.html`, one name once unquoted), and the update writes the file for one URL and keeps it for the other.
+    - The old crawl counted that file as kept, with the edited entry's old record and no stamp, although the disk already held the new body.
+    - The file now counts as written and `changed` in the change report, with the new response's record and file time.
+    - A manifest the tool writes never gets there: it records one entry per file. The maintainer accepted this deviation from "byte-identical" on 2026-12-01 (adversarial review 1, S3-1).
+  - The issue's spec (`docs/superpowers/specs/2026-11-13-httrack-downloader-profile-design.md`) is unchanged: outside that edited-manifest case no behaviour changed, and no approved deviation from HTTrack changed.
 - **Rejected:**
   - `naming.py` with a copy of the JS MIME list: a second copy of `JS_MIMES`.
   - A separate, non-locking save path for the crawl: two copies of the write steps.
