@@ -319,3 +319,27 @@ def test_the_change_report_sorts_written_kept_and_gone_files(tmp_path):
         "new": [(f"{B}/c", "c.html")], "changed": [(f"{B}/b", "b.html")],
         "unchanged": [(f"{B}/a", "a.html")], "gone": [("", "g.html")]}
     assert data["changed"][0]["previous_size"] == 8 and data["changed"][0]["size"] == 12
+
+
+# -- the report, sorted once --
+
+def test_the_report_lists_are_sorted_whichever_thread_filled_them(tmp_path):
+    """fetch_page fills the report on the walkers' worker threads, in the order they finish;
+    finish() sorts each list once, so the report reads the same on every run."""
+    run = new_run(tmp_path)
+    r = run.report
+    r.challenged[:] = [f"{B}/c2", f"{B}/c1"]
+    r.robots_blocked[:] = [f"{B}/r2", f"{B}/r1", f"{B}/r3"]
+    r.out_of_scope[:] = [f"{B}/o2", f"{B}/o1"]
+    r.filtered[:] = [f"{B}/f2", f"{B}/f1"]
+    r.kept[:] = [(f"{B}/k2", "HTTP 500"), (f"{B}/k1", "timed out")]
+    r.size_kept[:] = [f"{B}/s2", f"{B}/s1"]
+    res = run.finish(False, [])
+    assert {n: getattr(res.report, n) for n in ("challenged", "robots_blocked", "out_of_scope",
+                                                 "filtered", "kept", "size_kept")} == {
+        "challenged": [f"{B}/c1", f"{B}/c2"],
+        "robots_blocked": [f"{B}/r1", f"{B}/r2", f"{B}/r3"],
+        "out_of_scope": [f"{B}/o1", f"{B}/o2"],
+        "filtered": [f"{B}/f1", f"{B}/f2"],
+        "kept": [(f"{B}/k1", "timed out"), (f"{B}/k2", "HTTP 500")],
+        "size_kept": [f"{B}/s1", f"{B}/s2"]}
