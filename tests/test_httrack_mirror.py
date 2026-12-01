@@ -15,6 +15,7 @@ from dograpper.cli import cli
 from dograpper.lib.httrack.fetcher import Fetcher
 from dograpper.lib.httrack.mirror import mirror_site
 from dograpper.lib.httrack.policy import FetchMeta, build_policy
+from dograpper.lib.httrack.report import format_report
 from dograpper.lib.url_filter import UrlFilters
 
 HTML = {"content-type": "text/html"}
@@ -672,6 +673,73 @@ def test_cache_0_crawls_with_plain_requests(server, tmp_path):
     res, _ = update(f"{base}/", tmp_path, first, cache=0)
     assert sorted(log) == [("/", None), ("/a.html", None)]
     assert rel(res, tmp_path) == ["a.html", "index.html"] and res.kept == []
+
+
+def test_cache_0_crawl_leaves_the_records_as_they_were(server, tmp_path):
+    """-C0 writes no cache (htscache.c:59, 1174): each crawled file keeps the record the
+    previous run made for its URL, and a file it did not record has none."""
+    from dograpper.lib.manifest import RECORD_FIELDS
+    base, script, _ = server
+    log = []
+    vsite(script, {"/": page("a.html"), "/a.html": page()}, log)
+    first, _ = crawl(f"{base}/", tmp_path)
+    script["/"] = validated('"/2"', HTML, page("a.html", "c.html")[1], log, "/")
+    script["/a.html"] = validated('"a2"', HTML, b"<p>a v2</p>", log, "/a.html")
+    script["/c.html"] = (200, {**HTML, "etag": '"c1"'}, b"<p>c</p>")
+    res, _ = update(f"{base}/", tmp_path, first, cache=0)
+    index, a, c = (str((tmp_path / f"127.0.0.1:{base.rsplit(':', 1)[1]}" / n).resolve())
+                   for n in ("index.html", "a.html", "c.html"))
+    assert res.files_downloaded == sorted([index, a, c]) and res.kept == []
+    assert open(a, "rb").read() == b"<p>a v2</p>"
+    assert res.records == {index: first.records[index], a: first.records[a],
+                           c: dict.fromkeys(RECORD_FIELDS)}
+    assert res.urls == {index: f"{base}/", a: f"{base}/a.html", c: f"{base}/c.html"}
+
+
+def test_a_kept_file_keeps_its_file_time_in_the_crawl(server, tmp_path):
+    base, script, _ = server
+    log = []
+    vsite(script, {"/": page("a.html"), "/a.html": page()}, log)
+    first, _ = crawl(f"{base}/", tmp_path)
+    for f in first.files_downloaded:
+        os.utime(f, (1234567890, 1234567890))
+    res, _ = update(f"{base}/", tmp_path, first)
+    assert res.kept == first.files_downloaded
+    assert [os.stat(f).st_mtime for f in res.kept] == [1234567890, 1234567890]
+
+
+def test_crawl_report_lists_are_sorted(server, tmp_path, monkeypatch):
+    """The report sorts each URL list, and the errors by URL then reason: the fetch,
+    link-rewrite and file-time errors come out in one order, not the queue's."""
+    from dograpper.lib.httrack import crawl as crawl_mod
+    base, script, _ = server
+    lm = {"last-modified": LM}
+    site(script, {"/": ({**HTML, **lm}, page("b", "gone", "z.pdf", "http://z.invalid/",
+                                             "a.pdf", "a", "http://a.invalid/")[1]),
+                  "/a": ({**HTML, **lm}, b'<a href="b">b</a>'),
+                  "/b": ({**HTML, **lm}, b"<p>b</p>")})
+    real = crawl_mod.rewrite_links
+
+    def rewrite(body, url, *a, **kw):
+        if url.endswith("/a"):
+            raise OSError("locked")
+        return real(body, url, *a, **kw)
+
+    def refuse(path, times):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(crawl_mod, "rewrite_links", rewrite)
+    monkeypatch.setattr("dograpper.lib.httrack.crawl.os.utime", refuse)
+    res, _ = crawl(f"{base}/", tmp_path)
+    assert format_report(res.report, verbose=True) == [
+        "Responses: 2xx=3, 3xx=0, 4xx=1, 5xx=0, error=0; retried: 0",
+        "Out of scope: 2", "  http://a.invalid/", "  http://z.invalid/",
+        "Filtered by --include-extensions: 2", f"  {base}/a.pdf", f"  {base}/z.pdf",
+        "Errors: 5",
+        f"  {base}/: file time not set: read-only",
+        f"  {base}/a: file time not set: read-only",
+        f"  {base}/a: link rewrite failed: locked",
+        f"  {base}/b: file time not set: read-only",
+        f"  {base}/gone: HTTP 404 (from {base}/)"]
 
 
 def test_cache_1_follows_a_loaded_stylesheet_from_its_relinked_copy(server, tmp_path):

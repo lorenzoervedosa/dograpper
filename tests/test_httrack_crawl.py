@@ -637,6 +637,44 @@ def test_failed_write_leaves_no_seed_counted_for_the_shared_file(server, tmp_pat
     assert [e[1].startswith("write failed") for e in res.report.errors] == [True, True]
 
 
+def test_a_file_kept_by_one_seed_is_not_written_by_another(server, tmp_path):
+    """The first claim wins: /x keeps its copy (304), then /y's redirect reaches /x with a
+    plain request (no record of its own) and a 200, whose body is not written over it."""
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/x"] = validated('"x1"', b"<p>x</p>")
+    first = run([f"{base}/x"], tmp_path)
+    script["/x"] = validated('"x1"', b"<p>x v2</p>")
+    script["/y"] = (301, {"location": "/x"}, b"")
+    res = run_update([f"{base}/x", f"{base}/y"], tmp_path, again(first, base, tmp_path),
+                     connections=1)
+    x = first.files_downloaded[0]
+    assert res.files_downloaded == [] and res.kept == [x] and res.files_skipped == 1
+    assert open(x, "rb").read() == b"<p>x</p>"
+    assert res.urls == {x: f"{base}/x"} and res.records == {x: first.records[x]}
+    assert res.success and not res.front_failed
+
+
+def test_a_seed_written_before_another_keeps_the_file_takes_another_name(server, tmp_path):
+    """/y's redirect reaches /x first, with a plain request: its 200 cannot take x.html,
+    reserved for the URL it was saved from, so it is written to x-2.html; /x then keeps
+    x.html (304). Each file records the seed that reached it."""
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/x"] = validated('"x1"', b"<p>x</p>")
+    first = run([f"{base}/x"], tmp_path)
+    script["/x"] = validated('"x1"', b"<p>x v2</p>")
+    script["/y"] = (301, {"location": "/x"}, b"")
+    res = run_update([f"{base}/y", f"{base}/x"], tmp_path, again(first, base, tmp_path),
+                     connections=1)
+    x = first.files_downloaded[0]
+    x2 = os.path.join(os.path.dirname(x), "x-2.html")
+    assert res.files_downloaded == [x2] and res.kept == [x]
+    assert open(x, "rb").read() == b"<p>x</p>" and open(x2, "rb").read() == b"<p>x v2</p>"
+    assert res.urls == {x2: f"{base}/y", x: f"{base}/x"}
+    assert res.records[x] == first.records[x] and res.records[x2]["redirected"] is True
+
+
 # -- file times: a saved file is stamped with its Last-Modified, else its Date --
 
 from dograpper.lib.httrack.crawl import file_time  # noqa: E402
@@ -686,6 +724,54 @@ def test_file_time_failure_is_reported_and_the_file_kept(server, tmp_path, monke
     res = run([f"{base}/a"], tmp_path)
     assert open(res.files_downloaded[0], "rb").read() == b"<p>a</p>" and res.success
     assert res.report.errors == [(f"{base}/a", "file time not set: read-only", None)]
+
+
+def test_a_kept_file_keeps_its_file_time(server, tmp_path):
+    """Only a file this run wrote is stamped: a kept copy keeps the time it has."""
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/a"] = validated('"a1"', b"<p>a</p>")
+    first = run([f"{base}/a"], tmp_path)
+    a = first.files_downloaded[0]
+    os.utime(a, (1234567890, 1234567890))
+    res = run_update([f"{base}/a"], tmp_path, again(first, base, tmp_path))
+    assert res.kept == [a] and os.stat(a).st_mtime == 1234567890
+
+
+def test_report_lists_are_sorted_whichever_thread_added_them(server, tmp_path, monkeypatch):
+    """The report sorts each URL list, and the errors by URL then reason, so the fetch,
+    link-rewrite and file-time errors of the seeds' threads come out in one order."""
+    from dograpper.lib.httrack import crawl
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/a"] = (200, {**HTML, "last-modified": LM}, b'<a href="b">b</a>')
+    script["/b"] = (200, {**HTML, "last-modified": LM}, b"<p>b</p>")
+    script["/z.txt"] = (200, TXT, b"z")
+    script["/m.txt"] = (200, TXT, b"m")
+    script["/off"] = (301, {"location": "http://other.invalid/x"}, b"")
+    script["/far"] = (301, {"location": "http://far.invalid/x"}, b"")
+    real = crawl.rewrite_links
+
+    def rewrite(body, url, *a, **kw):
+        if url.endswith("/a"):
+            raise OSError("locked")
+        return real(body, url, *a, **kw)
+
+    def refuse(path, times):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(crawl, "rewrite_links", rewrite)
+    monkeypatch.setattr("dograpper.lib.httrack.crawl.os.utime", refuse)
+    res = run([f"{base}/{p}" for p in ("z.txt", "off", "b", "gone", "m.txt", "far", "a")],
+              tmp_path)
+    assert format_report(res.report, verbose=True) == [
+        "Responses: 2xx=4, 3xx=2, 4xx=1, 5xx=0, error=0; retried: 0",
+        "Out of scope: 2", "  http://far.invalid/x", "  http://other.invalid/x",
+        "Filtered by --include-extensions: 2", f"  {base}/m.txt", f"  {base}/z.txt",
+        "Errors: 4",
+        f"  {base}/a: file time not set: read-only",
+        f"  {base}/a: link rewrite failed: locked",
+        f"  {base}/b: file time not set: read-only",
+        f"  {base}/gone: HTTP 404"]
 
 
 # -- cache modes: --cache 0 | 1 | 2 (HTTrack -C0 | -C1 | -C2) --
