@@ -173,6 +173,36 @@ def test_removed_file_fires_the_gate(tmp_path):
     assert "1 removed" in result.output
 
 
+def test_removing_a_file_the_selection_never_packs_fires_the_gate(tmp_path):
+    """ADR-0008, decision 2: a removal always fires the gate, packed or not."""
+    input_dir = _corpus(tmp_path)
+    _write(input_dir, {"style.css": "body { color: red; }"})
+    output_dir = str(tmp_path / "chunks")
+
+    _seed_state(input_dir, output_dir)
+    os.remove(os.path.join(input_dir, "style.css"))
+
+    result = _run([input_dir, '-o', output_dir, '--delta'])
+
+    assert result.exit_code == 0
+    assert "Delta:           0 added, 0 modified, 1 removed" in result.output
+    assert "Files processed: 3" in result.output
+
+
+def test_no_state_is_written_when_the_run_fails_after_selection(tmp_path, monkeypatch):
+    input_dir = _corpus(tmp_path)
+    output_dir = str(tmp_path / "chunks")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk gone")
+
+    monkeypatch.setattr("dograpper.commands.pack.write_chunks", boom)
+    result = CliRunner().invoke(pack, [input_dir, '-o', output_dir, '--delta'])
+
+    assert result.exit_code != 0
+    assert not os.path.exists(os.path.join(output_dir, PACK_STATE_FILENAME))
+
+
 # ---------------------------------------------------------------------------
 # Where the delta state lives
 # ---------------------------------------------------------------------------

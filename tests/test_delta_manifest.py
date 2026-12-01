@@ -690,3 +690,6 @@ def test_pack_delta_exits_nonzero_when_pack_state_is_unwritable(tmp_path):
 
     assert result.exit_code == 1
     assert str(out / "pack_state.json") in result.output
+    # nothing was left behind: the blocker is untouched and no temp file sits beside it
+    assert (out / "pack_state.json").is_dir() and list((out / "pack_state.json").iterdir()) == []
+    assert not list(out.glob("*.tmp"))
