@@ -223,7 +223,8 @@ def render_plain(text: str) -> tuple:
     plain = render_text([p for p in parts if type(p) is not _Mark])
     if not s.levels:
         return plain, []
-    marked = render_text(parts)
+    # a marker character inside <pre> is page text: same count of characters, no longer a marker
+    marked = render_text([_Code(_neutralize_marks(p)) if type(p) is _Code else p for p in parts])
     ranks, seen = [], 0  # per marker: the non-whitespace characters before it
     for piece in re.split(f"[{_HEAD}{_HEAD_END}]", marked)[:-1]:
         seen += len(re.sub(r"\s+", "", piece))

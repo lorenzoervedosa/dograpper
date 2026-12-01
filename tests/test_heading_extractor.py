@@ -496,6 +496,7 @@ class TestPlainRenderer:
         "<h2>a<h3>b</h3>",
         "<noscript>n</noscript><svg>s</svg><h2> &#xE002;q</h2>",
         "<pre>code</pre><h2>After  pre</h2><script>x</script><h3>  </h3>",
+        "<h2>A</h2><pre>x\ue002y\ue003z</pre><h2>B</h2>",
     ])
     def test_text_is_strip_html_and_offsets_are_exact(self, html):
         doc = extract_with_headings(html)
@@ -551,10 +552,11 @@ class TestPlainRenderer:
                 text.split("<!-- dograpper-context-v1\n")[1].split("\n-->")[0])["word_count"]
         assert counts["md"] == counts["txt"] == 9
 
-    def test_no_extract_keeps_noscript_svg_iframe_with_score(self, tmp_path):
+    @pytest.mark.parametrize("flag", ["--score", "--context-header"])
+    def test_no_extract_keeps_noscript_svg_iframe_with_flag(self, tmp_path, flag):
         html = ("<p>body</p><noscript>NS text</noscript><svg>SVG text</svg>"
                 "<iframe>IF text</iframe>")
-        out = _pack(tmp_path, html, "--no-extract", "--format", "txt", "--score")
+        out = _pack(tmp_path, html, "--no-extract", "--format", "txt", flag)
         text = next(out.glob("*.txt")).read_text()
         for word in ("NS text", "SVG text", "IF text"):
             assert word in text
