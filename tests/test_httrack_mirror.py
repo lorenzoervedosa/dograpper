@@ -480,22 +480,6 @@ def test_redirected_start_url_revalidates_its_target(server, tmp_path):
     assert [os.path.basename(f) for f in res.kept] == ["new.html"] and not res.front_failed
 
 
-def test_new_url_never_takes_the_name_of_a_kept_file(server, tmp_path):
-    """Names come in queue order; a page added to a changed site must not overwrite a kept
-    file whose URL now comes later (NameRegistry.reserve)."""
-    base, script, _ = server
-    log = []
-    vsite(script, {"/": page("b/x", "a/x"), "/a/x": page(), "/b/x": page()}, log)
-    script["/a/X"] = (200, HTML, b"<p>new page</p>")
-    first, _ = crawl(f"{base}/", tmp_path)
-    vsite(script, {"/": page("a/X", "b/x", "a/x"), "/a/x": page(), "/b/x": page()}, log)
-    script["/"] = (200, HTML, page("a/X", "b/x", "a/x")[1])  # the index changed
-    res, _ = update(f"{base}/", tmp_path, first)
-    host = tmp_path / f"127.0.0.1:{base.rsplit(':', 1)[1]}"
-    assert (host / "a" / "x.html").read_bytes() == page()[1]
-    assert sorted(os.listdir(host / "a")) == sorted(["x.html", "X-2.html"])
-
-
 def test_new_page_never_takes_the_name_of_a_redirected_file(server, tmp_path):
     """/old -> /new was saved as new.html; a page /new.html linked first must not take it."""
     base, script, _ = server
@@ -633,22 +617,6 @@ def test_crawled_files_get_their_last_modified_time(server, tmp_path):
     assert times == {"index.html": 1704067200, "a.html": 1706659200}
 
 
-def test_a_relinked_stylesheet_is_stamped_after_its_links_are_rewritten(server, tmp_path):
-    """relink() rewrites a saved stylesheet's links after its write (#133); its file time is
-    set after that, as HTTrack sets it once the file is complete."""
-    base, script, _ = server
-    css = {"content-type": "text/css", "last-modified": "Mon, 01 Jan 2024 00:00:00 GMT"}
-    site(script, {"/": page("p.html", extra='<link rel="stylesheet" href="a.css">'),
-                  "/p.html": page(),
-                  "/a.css": (css, f'@import "{base}/b.css";'.encode()),
-                  "/b.css": (css, b"p{}")})
-    policy = build_policy(retries=0)
-    res = mirror_site(f"{base}/", str(tmp_path), policy, "html,css", fetcher=Spy(policy))
-    a = next(f for f in res.files_downloaded if f.endswith("a.css"))
-    assert os.stat(a).st_mtime == 1704067200
-    assert open(a, "rb").read() != f'@import "{base}/b.css";'.encode()  # relinked
-
-
 # -- cache modes: --cache 0 | 1 (HTTrack -C0 | -C1) --
 
 def test_cache_1_crawls_a_previous_mirror_from_its_copies_without_requests(server, tmp_path):
@@ -664,20 +632,10 @@ def test_cache_1_crawls_a_previous_mirror_from_its_copies_without_requests(serve
     assert len(res.kept) == 2 and res.report.from_cache == 2 and res.success
 
 
-def test_cache_0_crawls_with_plain_requests(server, tmp_path):
-    base, script, _ = server
-    log = []
-    vsite(script, {"/": page("a.html"), "/a.html": page()}, log)
-    first, _ = crawl(f"{base}/", tmp_path)
-    log.clear()
-    res, _ = update(f"{base}/", tmp_path, first, cache=0)
-    assert sorted(log) == [("/", None), ("/a.html", None)]
-    assert rel(res, tmp_path) == ["a.html", "index.html"] and res.kept == []
-
-
-def test_cache_0_crawl_leaves_the_records_as_they_were(server, tmp_path):
-    """-C0 writes no cache (htscache.c:59, 1174): each crawled file keeps the record the
-    previous run made for its URL, and a file it did not record has none."""
+def test_cache_0_crawls_with_plain_requests_and_leaves_the_records(server, tmp_path):
+    """-C0 reads no cache, so each request is plain, and writes none (htscache.c:59, 1174):
+    each crawled file keeps the record the previous run made for its URL, and a file it
+    did not record has none."""
     from dograpper.lib.manifest import RECORD_FIELDS
     base, script, _ = server
     log = []
@@ -686,7 +644,9 @@ def test_cache_0_crawl_leaves_the_records_as_they_were(server, tmp_path):
     script["/"] = validated('"/2"', HTML, page("a.html", "c.html")[1], log, "/")
     script["/a.html"] = validated('"a2"', HTML, b"<p>a v2</p>", log, "/a.html")
     script["/c.html"] = (200, {**HTML, "etag": '"c1"'}, b"<p>c</p>")
+    log.clear()
     res, _ = update(f"{base}/", tmp_path, first, cache=0)
+    assert sorted(log) == [("/", None), ("/a.html", None)]
     index, a, c = (str((tmp_path / f"127.0.0.1:{base.rsplit(':', 1)[1]}" / n).resolve())
                    for n in ("index.html", "a.html", "c.html"))
     assert res.files_downloaded == sorted([index, a, c]) and res.kept == []

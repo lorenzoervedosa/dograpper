@@ -232,7 +232,9 @@ class MirrorRun:
     """One pass of a walker over `output_dir`, an update of the `previous` run's mirror
     when there is one. Every call may come from the walker's worker threads: the run state
     and the report stay under `lock`, the one fetch_page records the report under, and a
-    write, or the wait for another thread's write of the same file, happens outside it."""
+    write, or the wait for another thread's write of the same file, happens outside it.
+    The lock is reentrant: mirror_site handles each response under it (and so writes under
+    it, on its one handling thread)."""
 
     def __init__(self, output_dir: str, policy: HttrackPolicy, previous: Manifest | None,
                  include_extensions: str):
@@ -244,7 +246,7 @@ class MirrorRun:
         self._changes = Changes(output_dir, previous, policy.cache) if policy.changes else None
         self.tried = self._changes and self._changes.tried  # fetch_page(tried=)
         self.exts = extension_set(include_extensions)
-        self.report, self.lock = RunReport(), threading.Lock()
+        self.report, self.lock = RunReport(), threading.RLock()
         self.bytes = 0                       # bytes written
         self._written: set[str] = set()
         self._kept: set[str] = set()         # disjoint from _written: the first claim wins
@@ -254,6 +256,9 @@ class MirrorRun:
         # one that needed no redirect, else the smallest, whichever thread came first
         self._claims: dict[str, tuple[bool, str]] = {}
         self._reached: list[tuple[str, str]] = []  # (url_key, file), in the order reached
+        self._saved: dict[str, str] = {}     # url_key -> the file last reached for it
+        self._moved: dict[str, str] = {}     # url_key -> url_key of its redirect target
+        self._asked: dict[str, set[str]] = {}  # url_key -> URLs links asked for (not redirects)
         self._pages: dict[str, str] = {}     # written HTML file -> URL, for relink
         self._scripts: dict[str, tuple] = {}  # written stylesheet or script -> relink's tuple
 
@@ -270,7 +275,29 @@ class MirrorRun:
             self._claims[path] = min(self._claims[path], c) if path in self._claims else c
 
     def _reach(self, path: str, *urls: str | None) -> None:
-        self._reached.extend((url_key(u), path) for u in urls if u is not None)
+        for u in urls:
+            if u is not None:
+                k = url_key(u)
+                self._reached.append((k, path))
+                self._saved[k] = path
+
+    @property
+    def reached(self) -> int:
+        """How many URLs got a file so far, written or kept."""
+        return len(self._saved)
+
+    def saved_to(self, url: str) -> str | None:
+        """The file written or kept for `url` itself (not through its redirect)."""
+        return self._saved.get(url_key(url))
+
+    def moved(self, url: str, target: str) -> None:
+        """`url` answered a redirect to `target`, which the walker queues as its own URL."""
+        self._moved[url_key(url)] = url_key(target)
+
+    def asked(self, url: str) -> None:
+        """A link asked for `url` (the URL the walker queued for its url_key): the file it
+        leads to, itself or through redirects, may be recorded under it."""
+        self._asked.setdefault(url_key(url), set()).add(url)
 
     def keep(self, url: str, prev: Previous, *, requested: str | None = None) -> None:
         """`prev`'s file was kept for `url` (fetch_page's "kept"); `requested`: the URL whose
@@ -284,12 +311,14 @@ class MirrorRun:
                 self._fields[prev.path] = prev.record
 
     def save(self, url: str, res: FetchResult, *, requested: str | None = None,
-             prev: Previous | None = None) -> str:
+             prev: Previous | None = None, referer: str | None = None,
+             via: str | None = None) -> str:
         """Write `res`, the 2xx answer to `url` (`requested`, prev: as keep() takes them),
         under the name NameRegistry gives it when --include-extensions keeps that name:
         atomically, sampled first for --changes. Return "written" (also when another request
         wrote or kept that file first), "scoped" (filtered) or "refused" (no safe name, or
-        the write failed), the cause in the report."""
+        the write failed), the cause in the report, at `via` (the redacted referer). A script
+        takes the links of `referer`, the page that loaded it, when relinked."""
         safe = redact_url(url)
         ctype = res.headers.get("content-type")
         redirected = requested is not None and url != requested
@@ -297,7 +326,7 @@ class MirrorRun:
         path = self.names.assign(url, ctype, prefer=mine)
         if path is None:
             with self.lock:
-                self.report.errors.append((safe, "unsafe local path", None))
+                self.report.errors.append((safe, "unsafe local path", via))
             return "refused"
         if self.exts and os.path.splitext(path)[1].lower() not in self.exts:
             with self.lock:
@@ -324,7 +353,7 @@ class MirrorRun:
             with self.lock:
                 self._written.remove(path)
                 self._claims.pop(path, None)
-                self.report.errors.append((safe, f"write failed: {exc}", None))
+                self.report.errors.append((safe, f"write failed: {exc}", via))
             return "refused"
         finally:
             with self.lock:
@@ -336,18 +365,34 @@ class MirrorRun:
             mime = mime_type(ctype)
             if mime == "text/html":
                 self._pages[path] = url
-            elif mime == "text/css" or mime in JS_MIMES:  # a seed: no page loaded it
-                self._scripts[path] = (url, None, mime == "text/css")
+            elif mime == "text/css" or mime in JS_MIMES:  # a script: its page's base
+                self._scripts[path] = (url, None if mime == "text/css" else referer,
+                                       mime == "text/css")
         return "written"
 
-    def finish(self, front_failed: bool, seeds: list[str]) -> HttrackResult:
+    def finish(self, front_failed: bool, seeds: list[str] | None = None) -> HttrackResult:
         """End the pass: rewrite the links of the files written (-K0), stamp them, sort the
-        report and return the result. The change report lists the files in the order of
-        `seeds` (the URL each is recorded under)."""
-        local = {k: p for k, p in self._reached if p in self._written or p in self._kept}
+        report and return the result. A file asked for by links is recorded under one of
+        the URLs that reach it (asked), itself or through redirects (moved). The change
+        report lists the files in the order of `seeds` (the URL each is recorded under),
+        else in the order they were reached."""
+        saved = {k: p for k, p in self._reached if p in self._written or p in self._kept}
+
+        def file_of(k: str) -> str | None:
+            hops = set()
+            while k not in saved and k in self._moved and k not in hops:
+                hops.add(k)
+                k = self._moved[k]
+            return saved.get(k)
+
+        local = {k: f for k in (*saved, *self._moved) if (f := file_of(k))}
         relink(self._pages, local, self.report, self._scripts,
                parse_scripts=self._policy.parse_scripts,
                extended_parsing=self._policy.extended_parsing)
+        for k, asked in self._asked.items():
+            if (f := file_of(k)) is not None:
+                for u in asked:
+                    self._claim(f, u, k not in saved)  # reached through a redirect
         stamp({p: u for p, (_, u) in self._claims.items() if p in self._written},
               self._fields, self.report)
         r = self.report
@@ -363,8 +408,11 @@ class MirrorRun:
             records = uncached(records, urls, self._previous, self._output_dir)
         changes = None
         if self._changes is not None:
-            rank = {s: i for i, s in enumerate(seeds)}  # threads finish in any order
-            order = sorted(self._claims, key=lambda p: rank[self._claims[p][1]])
+            if seeds is None:
+                order = list(dict.fromkeys(p for _, p in self._reached))
+            else:
+                rank = {s: i for i, s in enumerate(seeds)}  # threads finish in any order
+                order = sorted(self._claims, key=lambda p: rank[self._claims[p][1]])
             changes = self._changes.report(order, self._written, urls, self._fields)
         return HttrackResult(bool(files or self._kept), files, len(self._kept), r,
                              front_failed, urls, sorted(self._kept), records, changes)

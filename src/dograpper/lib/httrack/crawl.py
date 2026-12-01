@@ -71,22 +71,19 @@ def seed_redirect_ok(url: str, nxt: str, report: RunReport,
 
 
 def save_file(names: NameRegistry, url: str, content_type: str | None, body: bytes,
-              exts: set[str], report: RunReport, safe: str, via: str | None, *,
-              prefer: str | None = None, changes=None) -> str | None:
-    """Save `body`, the answer to `url`, under the name NameRegistry gives it (`prefer` as
-    assign() takes it) when --include-extensions keeps that name: atomically, sampled first
-    for --changes. Return the file, or None with the cause in `report` (a name outside the
-    output, filtered, a failed write). For the calling thread (mirror_site, the Playwright
-    path); MirrorRun.save() takes the same steps across threads."""
-    path = names.assign(url, content_type, prefer=prefer)
+              exts: set[str], report: RunReport, safe: str, via: str | None) -> str | None:
+    """Save `body`, the answer to `url`, under the name NameRegistry gives it when
+    --include-extensions keeps that name, atomically. Return the file, or None with the
+    cause in `report` (a name outside the output, filtered, a failed write). For the browser
+    pass (browser.Navigator); MirrorRun.save() takes the same steps for the engine's
+    walkers, across threads."""
+    path = names.assign(url, content_type)
     if path is None:
         report.errors.append((safe, "unsafe local path", via))
     elif exts and os.path.splitext(path)[1].lower() not in exts:
         report.filtered.append(safe)
     else:
         try:
-            if changes is not None:
-                changes.overwriting(path)
             atomic_write_bytes(path, body)
             return path
         except OSError as exc:  # e.g. file/dir conflict or disk full: recorded, run continues

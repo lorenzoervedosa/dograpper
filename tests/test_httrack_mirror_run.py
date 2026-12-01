@@ -89,6 +89,27 @@ def test_the_record_keeps_the_md5_of_the_payload_as_received(tmp_path):
     assert res.records[a]["payload_md5"] == hashlib.md5(body).hexdigest()
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_crawled_file_is_recorded_under_a_url_a_link_asked_for(tmp_path, linked):
+    """The crawl's events: links ask for URLs (asked), a redirect's target is queued as a URL
+    of its own (moved). A file is recorded under a URL asked for that leads to it, one that
+    needed no redirect first; the change report follows the order files were reached."""
+    run = new_run(tmp_path, changes=True)
+    for name in ("z", "old", *(["new"] if linked else [])):
+        run.asked(f"{B}/{name}")
+    run.moved(f"{B}/old", f"{B}/new")
+    run.save(f"{B}/z", answer(b"<p>z</p>"))
+    run.save(f"{B}/new", answer(b"<p>n</p>"))
+    new, z = file(tmp_path, "new.html"), file(tmp_path, "z.html")
+    assert run.saved_to(f"{B}/new") == new and run.saved_to(f"{B}/old") is None
+    assert run.reached == 2
+    res = run.finish(False)
+    recorded = f"{B}/new" if linked else f"{B}/old"
+    assert res.urls == {new: recorded, z: f"{B}/z"}
+    assert res.records[new]["redirected"] is not linked and not res.records[z]["redirected"]
+    assert [e["url"] for e in json.loads(res.changes[0])["new"]] == [f"{B}/z", recorded]
+
+
 # -- the first claim on a file wins: written and kept stay disjoint --
 
 def test_a_kept_file_is_never_written_over(tmp_path):
@@ -127,6 +148,7 @@ def test_a_new_url_never_takes_the_name_of_a_file_the_update_may_keep(tmp_path):
     x, x2 = file(tmp_path, "a/x.html"), file(tmp_path, "a/X-2.html")
     assert res.files_downloaded == [x2] and res.kept == [x]
     assert open(x, "rb").read() == b"<p>x</p>" and open(x2, "rb").read() == b"<p>new page</p>"
+    assert sorted(os.listdir(os.path.dirname(x))) == sorted(["x.html", "X-2.html"])
 
 
 # -- link rewriting, then stamping (-K0, file times) --
@@ -150,6 +172,23 @@ def test_written_files_are_relinked_then_stamped_and_kept_ones_left_alone(tmp_pa
     assert open(a, "rb").read() == b'<a href="k.html">k</a>'
     assert os.stat(k).st_mtime == 1234567890
     assert res.kept == [k] and open(k, "rb").read() == kept
+
+
+def test_a_relinked_stylesheet_is_stamped_after_its_links_are_rewritten(tmp_path):
+    """relink() rewrites a saved stylesheet's links after its write (#133); its file time is
+    set after that, as HTTrack sets it once the file is complete. The crawl's events: links
+    ask for each URL, a stylesheet is saved with the page that loaded it."""
+    css = {"content-type": "text/css", "last-modified": LM}
+    run = new_run(tmp_path, exts="html,css")
+    for name in ("", "a.css", "b.css"):
+        run.asked(f"{B}/{name}")
+    run.save(f"{B}/", answer(b'<link rel="stylesheet" href="a.css">'))
+    run.save(f"{B}/a.css", answer(f'@import "{B}/b.css";'.encode(), css), referer=f"{B}/")
+    run.save(f"{B}/b.css", answer(b"p{}", css), referer=f"{B}/a.css")
+    run.finish(False)
+    a = file(tmp_path, "a.css")
+    assert os.stat(a).st_mtime == JAN1
+    assert open(a, "rb").read() == b'@import "b.css";'  # relinked
 
 
 def test_file_time_failure_is_reported_and_the_file_kept(tmp_path, monkeypatch):
