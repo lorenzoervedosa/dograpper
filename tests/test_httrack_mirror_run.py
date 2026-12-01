@@ -12,6 +12,7 @@ import pytest
 from dograpper.lib.httrack.fetcher import FetchResult
 from dograpper.lib.httrack.mirror_run import MirrorRun, file_time
 from dograpper.lib.httrack.policy import build_policy
+from dograpper.lib.httrack.report import format_report
 from dograpper.lib.manifest import RECORD_FIELDS, Manifest, ManifestEntry, build_manifest
 
 B = "http://h.test"
@@ -343,3 +344,31 @@ def test_the_report_lists_are_sorted_whichever_thread_filled_them(tmp_path):
         "filtered": [f"{B}/f1", f"{B}/f2"],
         "kept": [(f"{B}/k1", "timed out"), (f"{B}/k2", "HTTP 500")],
         "size_kept": [f"{B}/s1", f"{B}/s2"]}
+
+
+def test_the_report_never_shows_the_credentials_or_tokens_of_a_url(tmp_path, monkeypatch):
+    """Each report line MirrorRun writes (save, stamp, relink) carries the URL redacted
+    (utils/redact.py): userinfo dropped, a credential-looking query value masked."""
+    def refuse(*args, **kwargs):
+        raise PermissionError("read-only")
+    monkeypatch.setattr("dograpper.lib.httrack.mirror_run.os.utime", refuse)
+    monkeypatch.setattr("dograpper.lib.httrack.mirror_run.rewrite_links", refuse)
+    s, q = "http://user:pw@h.test/docs", "?token=abc123"
+    run = new_run(tmp_path)
+    events = [(f"{s}/%2e%2e/%2e%2e/p.html{q}", answer(b"<p>p</p>")),  # leaves the mirror
+              (f"{s}/f.png{q}", answer(b"png", {"content-type": "image/png"})),
+              (f"{s}/x.txt", answer(b"x", TXT)),
+              (f"{s}/x.txt/y.html{q}", answer(b"<p>y</p>")),  # x.txt is a file: no dir
+              (f"{s}/t.html{q}", answer(b"<p>t</p>", {**HTML, "last-modified": LM}))]
+    assert [run.save(u, r, requested=u) for u, r in events] == [
+        "refused", "scoped", "written", "refused", "written"]
+    res = run.finish(False, [u for u, _ in events])
+    r = "http://h.test/docs"
+    assert [(u, m.split(":")[0], via) for u, m, via in res.report.errors] == [
+        (f"{r}/%2e%2e/%2e%2e/p.html?token=REDACTED", "unsafe local path", None),
+        (f"{r}/t.html?token=REDACTED", "file time not set", None),
+        (f"{r}/t.html?token=REDACTED", "link rewrite failed", None),
+        (f"{r}/x.txt/y.html?token=REDACTED", "write failed", None)]
+    assert res.report.filtered == [f"{r}/f.png?token=REDACTED"]
+    text = "\n".join(format_report(res.report, verbose=True))
+    assert "user:pw" not in text and "abc123" not in text
