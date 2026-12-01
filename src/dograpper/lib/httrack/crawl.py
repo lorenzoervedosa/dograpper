@@ -276,8 +276,8 @@ def fetch_url_list(urls: list[str], output_dir: str, policy: HttrackPolicy,
     (fetch_page) and a kept one is left byte-identical, relink included. `responses` collects
     the responses fetched, for a browser pass to reuse (RunResponses)."""
     fetcher = fetcher or Fetcher(policy)
-    mirror = MirrorRun(output_dir, policy, previous, include_extensions)
-    report, lock = mirror.report, mirror.lock
+    run = MirrorRun(output_dir, policy, previous, include_extensions)
+    report, lock = run.report, run.lock
     seeds = list(dict.fromkeys(urls))
     if len(seeds) > policy.max_links:
         seeds, report.partial = seeds[:policy.max_links], True
@@ -290,28 +290,28 @@ def fetch_url_list(urls: list[str], output_dir: str, policy: HttrackPolicy,
 
     def fetch_one(url: str) -> str:
         """Return "refused", "scoped" (skipped by scope/filter), "written" or "kept"."""
-        p = mirror.previous(url)
+        p = run.previous(url)
         outcome, final, res = fetch_page(url, fetcher, report, lock, redirect_ok, prev=p,
-                                         names=mirror.names, tried=mirror.tried,
+                                         names=run.names, tried=run.tried,
                                          responses=responses)
         if outcome == "kept":
-            mirror.keep(final, p, requested=url)
+            run.keep(final, p, requested=url)
             # still fails the front (spec 5.4, 5.8)
             return "refused" if res.challenged or res.error is not None else "kept"
         if outcome != "ok":
             return outcome
-        return mirror.save(final, res, requested=url, prev=p)
+        return run.save(final, res, requested=url, prev=p)
 
-    def run(seed: str) -> None:
+    def fetch_seed(seed: str) -> None:
         if fetch_one(seed) == "refused":
             with lock:
                 refused[0] += 1
         with lock:
             finished[0] += 1
-            progress.update(done=finished[0], size_bytes=mirror.bytes)
+            progress.update(done=finished[0], size_bytes=run.bytes_written)
 
     with ThreadPoolExecutor(max_workers=max(policy.connections, 1)) as pool:
-        list(pool.map(run, seeds))  # list() re-raises any worker exception
+        list(pool.map(fetch_seed, seeds))  # list() re-raises any worker exception
     progress.finish()
     # every seed refused: none wrote a file (a write that lands is "written")
-    return mirror.finish(bool(seeds) and refused[0] == len(seeds), seeds)
+    return run.finish(bool(seeds) and refused[0] == len(seeds), seeds)

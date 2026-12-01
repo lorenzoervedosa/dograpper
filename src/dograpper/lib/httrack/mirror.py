@@ -137,15 +137,13 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
     revalidated (crawl.fetch_page); a kept file is left byte-identical and the links of a
     kept page, stylesheet or script are followed from that copy (_kept_links)."""
     fetcher = fetcher or Fetcher(policy)
-    mirror = MirrorRun(output_dir, policy, previous, include_extensions)
-    report, lock = mirror.report, mirror.lock
-    url_of = {e.local_path or k: e.url for k, e in (previous.files if previous else {}).items()
-              if e.url}
+    run = MirrorRun(output_dir, policy, previous, include_extensions)
+    report, lock = run.report, run.lock
     scope = [start_rule(url)]
-    own, carry = _revalidates(mirror.previous(url), None, False)
+    own, carry = _revalidates(run.previous(url), None, False)
     queue = [_Entry(url, 0, front=True, prev=own, carry=carry)]
     entry_of = {url_key(url): url}       # url_key -> URL queued for it
-    mirror.asked(url)
+    run.asked(url)
     progress = ProgressReporter("httrack crawl")
     state = {"front_ok": False, "front_failed": False}
 
@@ -166,16 +164,16 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             return "refused"
         if depth and hop > depth:
             return "refused"
-        if skipped_by_extension(u, mirror.exts):
+        if skipped_by_extension(u, run.exts):
             report.filtered.append(redact_url(u))
             return "refused"
         if len(queue) >= policy.max_links:
             report.partial = True
             return "refused"
-        mine = carried is not None and sends(carried, u, True, mirror.names)
+        mine = carried is not None and sends(carried, u, True, run.names)
         queue.append(_Entry(u, hop, referer, meta._replace(initiator=initiator), front,
                             redirects, initiator,
-                            *_revalidates(mirror.previous(u), carried, mine)))
+                            *_revalidates(run.previous(u), carried, mine)))
         return "queued"
 
     def follow(entry: _Entry, links: list, mime: str | None) -> None:
@@ -184,7 +182,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             got = enqueue(link.url, hop=entry.hop + 1, referer=entry.url, meta=link.meta,
                           initiator=_initiator_of(entry, mime))
             if got != "refused":
-                mirror.asked(entry_of[url_key(link.url)])
+                run.asked(entry_of[url_key(link.url)])
 
     def _initiator_of(entry: _Entry, mime: str | None) -> str | None:
         """A link in an HTML page has that page as initiator; one in a stylesheet or script
@@ -195,13 +193,13 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
         return fetch_page(entry.url, fetcher, report, lock, None,
                           kind="linked" if entry.referer else "navigate",
                           referer=entry.referer, meta=entry.meta, prev=entry.prev,
-                          tried=mirror.tried, responses=responses)
+                          tried=run.tried, responses=responses)
 
     def handle(entry: _Entry, outcome: str, final: str, res) -> None:
         safe, via = redact_url(entry.url), redact_url(entry.referer) if entry.referer else None
         if outcome == "moved":
             final = urlsplit(final)._replace(fragment="").geturl()  # htsmirror.c drops it
-            mirror.moved(entry.url, final)
+            run.moved(entry.url, final)
             if entry.redirects >= MAX_REDIRECTS:
                 report.errors.append((safe, "too many redirects", via))
                 state["front_failed"] |= entry.front
@@ -233,7 +231,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             links = script_links(res.body, entry.url, entry.referer or entry.url, **scans)
         else:
             links = []
-        mirror.save(entry.url, res, prev=entry.prev, referer=entry.referer, via=via)
+        run.save(entry.url, res, prev=entry.prev, referer=entry.referer, via=via)
         follow(entry, links, mime)
 
     def keep(entry: _Entry, res, safe: str, via: str | None) -> list:
@@ -243,7 +241,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
         p = entry.prev
         failed = res.challenged or res.error is not None
         state["front_failed" if failed else "front_ok"] |= entry.front
-        mirror.keep(entry.url, p)
+        run.keep(entry.url, p)
         mime = mime_type(p.record["content_type"])
         if mime not in ("text/html", "text/css", *JS_MIMES) or res.error is not None or (
                 failed and entry.front):
@@ -258,15 +256,15 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
                  "extended_parsing": policy.extended_parsing}
         if mime == "text/css":
             return _kept_links(lambda own, _: css_links(body, own, **scans), entry.url, p.path,
-                               root, url_of)
+                               root, run.recorded_url)
         if mime in JS_MIMES:  # as handle() scans a fetched script, from its page's file
             page = entry.referer
             return _kept_links(lambda own, base: script_links(body, own, base, **scans),
-                               entry.url, p.path, root, url_of, page,
-                               mirror.saved_to(page) if page else None)
+                               entry.url, p.path, root, run.recorded_url, page,
+                               run.saved_to(page) if page else None)
         return _kept_links(lambda own, _: page_links(body, own, frame=entry.meta.dest,
                                                      robots=policy.obey_robots, **scans),
-                           entry.url, p.path, root, url_of)
+                           entry.url, p.path, root, run.recorded_url)
 
     root = os.path.realpath(output_dir)
     window = 2 * policy.connections  # responses held at once stay bounded
@@ -284,7 +282,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             with lock:  # workers record into the same report
                 handle(entry, *result)
             done += 1
-            progress.update(done=mirror.reached, size_bytes=mirror.bytes,
+            progress.update(done=run.saved_count, size_bytes=run.bytes_written,
                             queued=len(queue) - done, last_url=entry.url)
     progress.finish()
-    return mirror.finish(state["front_failed"] and not state["front_ok"])
+    return run.finish(state["front_failed"] and not state["front_ok"])

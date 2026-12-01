@@ -591,7 +591,7 @@ def test_failed_write_leaves_no_seed_counted_for_the_shared_file(server, tmp_pat
     real_reporter = crawl.ProgressReporter
 
     class Reporter(real_reporter):
-        def update(self, *a, **kw):  # run() calls it when a seed has an outcome
+        def update(self, *a, **kw):  # fetch_seed() calls it when a seed has an outcome
             second_seed_done.set()
             super().update(*a, **kw)
 

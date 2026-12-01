@@ -118,13 +118,6 @@ def uncached(records: dict[str, dict], urls: Mapping[str, str], previous: Manife
     return {f: kept(f) for f in records}
 
 
-def reserve_names(names: NameRegistry, prev: Mapping[str, Previous]) -> None:
-    """Keep the names of the files an update may leave as they are: only the URL each was
-    saved from gets it back (NameRegistry.reserve)."""
-    for p in prev.values():
-        names.reserve(p.path)
-
-
 def sends(p: Previous | None, url: str, redirected: bool, names: NameRegistry | None) -> bool:
     """Whether `url` (reached through a redirect or not) is where `p`'s file came from: its
     request carries p's validators and its answer takes p's name. A file recorded through a
@@ -242,12 +235,16 @@ class MirrorRun:
         self.names = NameRegistry(output_dir)
         self._prev = previous_files(previous, self.names, output_dir, policy.cache,
                                     policy.do_not_recatch)
-        reserve_names(self.names, self._prev)
+        for p in self._prev.values():  # a file an update may keep: only its URL gets it back
+            self.names.reserve(p.path)
+        # local path, as the previous manifest names it -> the URL it recorded
+        self.recorded_url = {e.local_path or k: e.url
+                             for k, e in (previous.files if previous else {}).items() if e.url}
         self._changes = Changes(output_dir, previous, policy.cache) if policy.changes else None
         self.tried = self._changes and self._changes.tried  # fetch_page(tried=)
         self.exts = extension_set(include_extensions)
         self.report, self.lock = RunReport(), threading.RLock()
-        self.bytes = 0                       # bytes written
+        self.bytes_written = 0
         self._written: set[str] = set()
         self._kept: set[str] = set()         # disjoint from _written: the first claim wins
         self._writing: dict[str, threading.Event] = {}  # file -> set once its write ended
@@ -282,7 +279,7 @@ class MirrorRun:
                 self._saved[k] = path
 
     @property
-    def reached(self) -> int:
+    def saved_count(self) -> int:
         """How many URLs got a file so far, written or kept."""
         return len(self._saved)
 
@@ -319,6 +316,7 @@ class MirrorRun:
         wrote or kept that file first), "scoped" (filtered) or "refused" (no safe name, or
         the write failed), the cause in the report, at `via` (the redacted referer). A script
         takes the links of `referer`, the page that loaded it, when relinked."""
+        # crawl.save_file takes the same steps on one thread, for the browser pass (#216)
         safe = redact_url(url)
         ctype = res.headers.get("content-type")
         redirected = requested is not None and url != requested
@@ -359,7 +357,7 @@ class MirrorRun:
             with self.lock:
                 self._writing.pop(path).set()
         with self.lock:
-            self.bytes += len(res.body)
+            self.bytes_written += len(res.body)
             self._fields[path] = record_of(res)
             self._reach(path, url, requested)
             mime = mime_type(ctype)

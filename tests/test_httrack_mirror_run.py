@@ -102,7 +102,7 @@ def test_a_crawled_file_is_recorded_under_a_url_a_link_asked_for(tmp_path, linke
     run.save(f"{B}/new", answer(b"<p>n</p>"))
     new, z = file(tmp_path, "new.html"), file(tmp_path, "z.html")
     assert run.saved_to(f"{B}/new") == new and run.saved_to(f"{B}/old") is None
-    assert run.reached == 2
+    assert run.saved_count == 2
     res = run.finish(False)
     recorded = f"{B}/new" if linked else f"{B}/old"
     assert res.urls == {new: recorded, z: f"{B}/z"}
