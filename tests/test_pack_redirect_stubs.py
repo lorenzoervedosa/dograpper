@@ -83,3 +83,25 @@ def test_pack_fails_loud_when_every_page_is_a_redirect_stub(tmp_path):
     result = CliRunner().invoke(pack, [str(src), "-o", str(tmp_path / "out")])
     assert result.exit_code != 0
     assert "redirect stub" in result.output
+
+
+def test_a_redirect_alias_whose_target_is_a_stub_is_skipped_with_it(tmp_path):
+    """The alias check runs while the stub is still selected, so the alias goes as an alias
+    and the stub as a stub; the page they both name is not in the run."""
+    from tests.test_mediawiki import MEDIAWIKI, _page as wiki_page
+
+    src = tmp_path / "wiki"
+    src.mkdir()
+    (src / "Target.html").write_text(
+        '<html><head><meta http-equiv="refresh" content="0; url=/new/">' + MEDIAWIKI +
+        '<script>RLCONF={"wgPageName":"Target","wgTitle":"Target"};</script>'
+        "<title>Moved</title></head><body><p>Moved to a new page.</p></body></html>")
+    (src / "Alias.html").write_text(
+        wiki_page(title="Target", page_name="Target", redirected_from="Alias"))
+    (src / "Real.html").write_text(REAL)
+    result = CliRunner().invoke(pack, [str(src), "-o", str(tmp_path / "out")])
+    assert result.exit_code == 0, result.output
+    assert "Note: 1 redirect alias page(s) skipped" in result.output
+    assert "Warning: 1 redirect stub page(s) skipped" in result.output
+    assert result.output.index("redirect alias") < result.output.index("redirect stub")
+    assert "Files processed: 1" in result.output and "Files excluded:  2" in result.output

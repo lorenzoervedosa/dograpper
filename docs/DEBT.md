@@ -126,6 +126,8 @@ Entry format, grouped under one heading per issue or PR:
   ⏸ **accepted: the file was already over budget and the new code is a call.
   Extract the later stages (dedup, scoring, summary) into their own modules
   when the next stage lands in `pack.py`.**
+  ✅ **Under budget since #214: page selection and the delta gate moved to
+  `commands/_page_selection.py`; `pack.py` is 771 lines.**
 
 ## `commands/pack.py` size budget, page-layout stub links (#174, 2026-11-24)
 
@@ -135,6 +137,7 @@ Entry format, grouped under one heading per issue or PR:
   ⏸ **accepted: same reason and same trigger as the #139/#163 entry above:
   extract the later stages (dedup, scoring, summary) when the next stage lands
   in `pack.py`.**
+  ✅ **Under budget since #214 (771 lines; see the entry above).**
 - **A meta-refresh target with a space inside its quotes is cut at the first
   space** (`_REFRESH_URL` in `utils/redirect_stub.py`, from #163): the link is
   left as written, or points at another page when the prefix happens to match one.

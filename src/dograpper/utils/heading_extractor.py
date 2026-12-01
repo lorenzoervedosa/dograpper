@@ -6,11 +6,10 @@ for hierarchical context injection into chunks.
 """
 
 import os
-from html.parser import HTMLParser
 from dataclasses import dataclass
 from typing import List, Dict
 
-from .html_stripper import BLOCK_TAGS, PreCapture, render_markdown, render_text
+from .html_stripper import render_markdown, render_plain
 
 
 @dataclass
@@ -18,7 +17,7 @@ class Heading:
     """A heading extracted from an HTML document."""
     level: int          # 1-6 (h1=1, h6=6)
     text: str           # Heading text content
-    char_offset: int    # Approximate char offset in stripped text
+    char_offset: int    # Index of the heading's first character in the text
 
 
 @dataclass
@@ -29,74 +28,6 @@ class ExtractedDocument:
     source_path: str = ""
 
 
-HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
-SKIP_TAGS = frozenset({"script", "style", "noscript", "iframe", "svg"})
-
-
-class _HeadingExtractorParser(HTMLParser):
-    """Parser that simultaneously extracts clean text and heading positions."""
-
-    def __init__(self):
-        super().__init__()
-        self.convert_charrefs = True
-        self._output: list = []
-        self._headings: list = []
-        self._skip_depth: int = 0
-        self._in_heading: bool = False
-        self._heading_level: int = 0
-        self._heading_parts: list = []
-        self._current_offset: int = 0
-        self._pre = PreCapture()
-
-    def handle_starttag(self, tag, attrs):
-        if tag in SKIP_TAGS:
-            self._skip_depth += 1
-            return
-        if self._skip_depth > 0:
-            return
-        self._pre.starttag(tag, attrs)
-        if tag in HEADING_TAGS:
-            self._in_heading = True
-            self._heading_level = int(tag[1])
-            self._heading_parts = []
-
-    def handle_endtag(self, tag):
-        if tag in SKIP_TAGS:
-            self._skip_depth = max(0, self._skip_depth - 1)
-            return
-        if self._skip_depth > 0:
-            return
-        if tag in HEADING_TAGS and self._in_heading:
-            heading_text = " ".join("".join(self._heading_parts).split()).strip()
-            if heading_text:
-                self._headings.append(Heading(
-                    level=self._heading_level,
-                    text=heading_text,
-                    char_offset=self._current_offset,
-                ))
-            self._in_heading = False
-        code = self._pre.endtag(tag)
-        if code:
-            self._output.append(code)
-        if tag in BLOCK_TAGS and not self._pre.depth:
-            self._output.append("\n\n")
-            self._current_offset += 2
-
-    def handle_data(self, data):
-        if self._skip_depth > 0:
-            return
-        if self._in_heading:
-            self._heading_parts.append(data)
-        if self._pre.depth:
-            self._pre.data(data)
-        else:
-            self._output.append(data)
-        self._current_offset += len(data)
-
-    def get_result(self):
-        return render_text(self._output + self._pre.close()), self._headings
-
-
 def extract_with_headings(html: str, source_path: str = "", markdown: bool = False) -> ExtractedDocument:
     """Extract clean text and headings from an HTML document.
 
@@ -105,7 +36,8 @@ def extract_with_headings(html: str, source_path: str = "", markdown: bool = Fal
         source_path: Relative path of the source file.
         markdown: Text as ``strip_html(html, markdown=True)``, with a link to
             ``source_path`` as a same-page link; each heading's offset is then
-            the exact start of its ``#`` line.
+            the exact start of its ``#`` line. Otherwise the text is ``strip_html(html)``
+            and the offset is the start of the heading's text.
 
     Returns:
         ExtractedDocument with text, headings, and source_path.
@@ -114,10 +46,9 @@ def extract_with_headings(html: str, source_path: str = "", markdown: bool = Fal
         text, found = render_markdown(html, os.path.basename(source_path))
         return ExtractedDocument(text=text, headings=[Heading(*h) for h in found],
                                  source_path=source_path)
-    parser = _HeadingExtractorParser()
-    parser.feed(html)
-    text, headings = parser.get_result()
-    return ExtractedDocument(text=text, headings=headings, source_path=source_path)
+    text, found = render_plain(html)
+    return ExtractedDocument(text=text, headings=[Heading(*h) for h in found],
+                             source_path=source_path)
 
 
 def get_active_headings(headings: List[Heading], char_offset: int) -> List[Heading]:

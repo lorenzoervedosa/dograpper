@@ -22,6 +22,13 @@ Entry format:
 - **Pending:** <what the maintainer still has to answer, or "none">
 ```
 
+## 2026-12-01 — Wave 5 lane pack: one plain-text renderer (#211), Page selection module (#214)
+
+- **Decision:** #211: `html_stripper.render_plain()` returns `strip_html`'s text and the headings; the text is rendered without heading markers, so it is byte-identical to `strip_html`. A second rendering with start/end markers gives each heading's place as a count of non-whitespace characters, found again in the text. #214: `commands/_page_selection.py` holds `select_pages()` (stages 3 to 6b, one `Selection` result) and `commit_state()`; `PACK_STATE_FILENAME` lives there and `pack.py` re-exports it.
+- **Why:** #211: whitespace collapsing moves characters, so a marker's offset in the marked rendering is not an offset in the text; the non-whitespace count is the one thing both renderings share, and it keeps the shared text untouched for every pack. #214: the module calls `skip_pages` (click), so it sits in `commands/`; `pack.py` drops from 870 to 771 lines, under the 800 budget.
+- **Rejected:** #211: emitting the heading as its own block (changes `strip_html("lead<h2>Bar</h2>tail")`); deleting the markers from one rendering (re-collapses whitespace, can differ from `strip_html` in odd inputs). #214: leaving the state writer in `pack.py`.
+- **Pending:** none
+
 ## 2026-11-25 — Wave 4 lane lote: git guard reads data as data (#198), linearity retry (#192)
 
 - **Decision:** #198: the guard drops the body of a quoted-delimiter heredoc and a `-m`/`--message` value that cannot expand before the amend check, and its heredoc stripping is now quote- and comment-aware. #192: `assert_linear` retries only when the bound is exceeded, up to 3 attempts in total, keeping the minimum time per size, and a failure reports every attempt's ratio, n and 4n, the times, the bound, the floor and the load average. Robots parsing and the unclosed-string and unclosed-comment script scans got larger inputs (about 10 ms at n).

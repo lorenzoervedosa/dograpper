@@ -641,6 +641,13 @@ stays `0.0.0.dev0`.
   profile's; under fire-engine the profile's `sec-ch-ua*` hints go too and the
   TLS warning is printed. ([#183])
 
+- `pack --format txt|jsonl` with `--score` or `--context-header` writes the same
+  text and word counts as without them: a `<br>` line break and the tab between
+  table cells are no longer dropped, which merged words. A chunk that starts at
+  a heading now has that heading in its `context_breadcrumb`; under
+  `--no-extract` the text of `<noscript>`, `<svg>` and `<iframe>` now appears
+  with those flags, as it does without them. ([#211])
+
 ### Security
 
 - URLs that `download` logs during llms.txt and sitemap discovery drop
@@ -710,3 +717,4 @@ stays `0.0.0.dev0`.
 [#170]: https://github.com/lorenzoervedosa/dograpper/issues/170
 [#171]: https://github.com/lorenzoervedosa/dograpper/issues/171
 [#195]: https://github.com/lorenzoervedosa/dograpper/issues/195
+[#211]: https://github.com/lorenzoervedosa/dograpper/issues/211
