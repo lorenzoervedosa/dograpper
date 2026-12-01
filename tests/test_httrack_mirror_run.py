@@ -192,6 +192,20 @@ def test_a_relinked_stylesheet_is_stamped_after_its_links_are_rewritten(tmp_path
     assert open(a, "rb").read() == b'@import "b.css";'  # relinked
 
 
+def test_a_link_to_a_seed_redirected_to_a_file_already_written_is_rewritten_to_it(tmp_path):
+    """The seeded list: `old` redirects to new.html, which another seed wrote first; a page
+    linking `old` gets the local file all the same."""
+    run = new_run(tmp_path)
+    assert run.save(f"{B}/new.html", answer(b"<p>new</p>"), requested=f"{B}/new.html") == "written"
+    assert run.save(f"{B}/new.html", answer(b"<p>new</p>"), requested=f"{B}/old") == "written"
+    run.save(f"{B}/a.html", answer(b'<a href="old">old</a>'), requested=f"{B}/a.html")
+    res = run.finish(False, [f"{B}/new.html", f"{B}/old", f"{B}/a.html"])
+    new = file(tmp_path, "new.html")
+    assert open(file(tmp_path, "a.html"), "rb").read() == b'<a href="new.html">old</a>'
+    assert res.files_downloaded == [file(tmp_path, "a.html"), new]
+    assert res.urls[new] == f"{B}/new.html"
+
+
 def test_file_time_failure_is_reported_and_the_file_kept(tmp_path, monkeypatch):
     def refuse(path, times):
         raise PermissionError("read-only")
