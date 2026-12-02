@@ -29,6 +29,36 @@ Entry format:
 - **Rejected:** #211: emitting the heading as its own block (changes `strip_html("lead<h2>Bar</h2>tail")`); deleting the markers from one rendering (re-collapses whitespace, can differ from `strip_html` in odd inputs). #214: leaving the state writer in `pack.py`.
 - **Pending:** none
 
+## 2026-12-01 — Mirror-run module: leaf name, its API, and what the refactor normalised (#215)
+
+- **Decision:**
+  - The helpers `changes.py` took from `crawl.py` (`hypertext`, `HYPERTEXT`, the file-size helper, now `fsize`) moved to a new leaf, `lib/httrack/payload.py`.
+  - `MirrorRun` takes events from the walkers (`save`, `keep`, `moved`, `asked`, `finish`) and answers lookups mid-run (`previous`, `saved_to`, `saved_count`, `recorded_url`). `finish(front_failed, seeds)` orders the change report by the seeds for the seeded list, and in the order files were reached for the crawl.
+  - The module's lock is an `RLock`, because `mirror_site` handles each response while holding it.
+  - In the seeded list, `front_failed` drops its `not files` term.
+  - The seeded list's `urls` and `records` dicts come out sorted instead of in thread order.
+  - The first-claim rule (written and kept stay disjoint) now holds in the crawl too.
+  - `browser.py` imports `record_of`, `relink`, `stamp` and `extension_set` from `mirror_run`. `crawl.save_file` stays for the browser pass, without its `prefer` and `changes` arguments.
+  - Moved tests:
+    - The seeded list's rule tests (records, payload MD5, `file_time`, a file-time failure, the URL chosen among seeds) and the crawl's name-reservation and relinked-stylesheet-stamp tests moved to `tests/test_httrack_mirror_run.py`.
+    - The crawl's two `--cache 0` tests became one.
+    - Each walker's other Update tests stay as wiring tests: what goes on the wire or lands on disk.
+- **Why:**
+  - `naming.py` cannot host the leaf: `HYPERTEXT` needs `links.JS_MIMES`, and `links` → `jsscan` → `naming` would close a cycle. `payload.py` also sorts after `mirror.py` in the nested tree, away from the `fetcher.py` line the #152 branch edits.
+  - The `not files` term was implied: every seed refused means no write landed, because a write that lands returns "written".
+  - The dict order is not observable: `build_manifest` walks the disk, and the profile merges the passes by key.
+  - Under the first-claim rule, the crawl's output changes in one case: an edited manifest links one file to two URLs (e.g. `/a.html` and `/%61.html`, one name once unquoted), and the update writes the file for one URL and keeps it for the other.
+    - The old crawl counted that file as kept, with the edited entry's old record and no stamp, although the disk already held the new body.
+    - The file now counts as written and `changed` in the change report, with the new response's record and file time.
+    - A manifest the tool writes never gets there: it records one entry per file. The maintainer accepted this deviation from "byte-identical" on 2026-12-01 (adversarial review 1, S3-1).
+  - The issue's spec (`docs/superpowers/specs/2026-11-13-httrack-downloader-profile-design.md`) is unchanged: outside that edited-manifest case no behaviour changed, and no approved deviation from HTTrack changed.
+- **Rejected:**
+  - `naming.py` with a copy of the JS MIME list: a second copy of `JS_MIMES`.
+  - A separate, non-locking save path for the crawl: two copies of the write steps.
+  - `crawl.py` re-exporting the moved names for `browser.py`: imports it no longer uses.
+  - Deleting the walkers' cache-mode, erased-file and edited-manifest tests: they assert requests on the wire and files on disk, which the module tests cannot.
+- **Pending:** none.
+
 ## 2026-11-25 — Wave 4 lane lote: git guard reads data as data (#198), linearity retry (#192)
 
 - **Decision:** #198: the guard drops the body of a quoted-delimiter heredoc and a `-m`/`--message` value that cannot expand before the amend check, and its heredoc stripping is now quote- and comment-aware. #192: `assert_linear` retries only when the bound is exceeded, up to 3 attempts in total, keeping the minimum time per size, and a failure reports every attempt's ratio, n and 4n, the times, the bound, the floor and the load average. Robots parsing and the unclosed-string and unclosed-comment script scans got larger inputs (about 10 ms at n).

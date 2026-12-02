@@ -31,7 +31,7 @@ src/dograpper/
 | `tests/test_dedup.py` | Antes de alterar `utils/dedup.py` ou a integração de dedup em `commands/pack.py` |
 | `tests/test_dry_run.py` | Antes de alterar `utils/dry_run_report.py` ou a lógica de dry-run em `commands/pack.py` |
 | `tests/test_heading_extractor.py` | Antes de alterar `utils/heading_extractor.py` ou a lógica de context-header em `commands/pack.py` |
-| `tests/test_httrack_changes.py` | Antes de alterar `lib/httrack/changes.py`, o `payload_md5` de `crawl.record_of` ou a escrita do `hts-changes.json` em `commands/_httrack_profile.py` |
+| `tests/test_httrack_changes.py` | Antes de alterar `lib/httrack/changes.py`, o `payload_md5` de `mirror_run.record_of` ou a escrita do `hts-changes.json` em `commands/_httrack_profile.py` |
 | `tests/test_httrack_fetcher.py` | Antes de alterar `lib/httrack/fetcher.py`, `utils/challenge.py` ou `lib/httrack/escape.py` |
 | `tests/test_httrack_mirror.py` | Antes de alterar `lib/httrack/mirror.py` ou o caminho de crawl de `commands/_httrack_profile.py` |
 | `tests/test_httrack_naming.py` | Antes de alterar `lib/httrack/naming.py` ou `utils/portable_names.py` |

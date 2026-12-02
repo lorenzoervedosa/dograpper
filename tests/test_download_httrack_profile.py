@@ -15,7 +15,7 @@ from click.testing import CliRunner
 from dograpper.cli import cli
 from dograpper.commands._httrack_profile import PROFILE_OPTIONS, discovery_fetch
 from dograpper.commands.download import _discover_urls, download
-from dograpper.lib.httrack.crawl import HttrackResult
+from dograpper.lib.httrack.mirror_run import HttrackResult
 from dograpper.lib.httrack.fetcher import FetchResult
 from dograpper.lib.httrack.report import RunReport
 from dograpper.lib.httrack.robots import NO_RULES, RobotsRules, parse_robots

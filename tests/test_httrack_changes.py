@@ -181,6 +181,61 @@ def test_seeded_entries_follow_the_seed_order(server, tmp_path):
     assert [e["url"] for e in data["new"]] == [f"{base}/z", f"{base}/a", f"{base}/m"]
 
 
+def test_a_seeded_update_sorts_each_file_in_seed_order(server, tmp_path):
+    """The seeded list on a second run, as htschanges.c sorts it: a page with the same
+    payload and a text file with the same bytes are unchanged, as is a page kept by a 304;
+    a page with another payload is changed, also when its seed redirects to it (the entry
+    names the seed, the URL recorded); a new seed is new and a previous file no seed
+    reached is gone. Entries follow the seed order, whichever thread finished first."""
+    base, script, _ = server
+    host = base.split("//")[1]
+
+    def kept304(body):
+        def reply(h):
+            if h.get("If-None-Match") == '"k"':
+                return 304, {"etag": '"k"'}, b""
+            return 200, {**HTML, "etag": '"k"'}, body
+        return reply
+    script["/robots.txt"] = (404, {}, b"")
+    for name in ("a", "b", "g"):
+        script[f"/{name}"] = (200, HTML, f"<p>{name}</p>".encode())
+    script["/n.txt"] = (200, TXT, b"same")
+    script["/k"] = kept304(b"<p>k</p>")
+    script["/old"] = (301, {"location": "/new"}, b"")
+    script["/new"] = (200, HTML, b"<p>n</p>")
+    policy = build_policy(retries=0, changes=True)
+    first = fetch_url_list([f"{base}/{p}" for p in ("a", "b", "n.txt", "k", "old", "g")],
+                           str(tmp_path), policy, "html,txt", fetcher=Fetcher(policy))
+    previous = build_manifest(base + "/", str(tmp_path), first.urls, records=first.records)
+    script["/b"] = (200, HTML, b"<p>b, v2</p>")
+    script["/new"] = (200, HTML, b"<p>n, v2</p>")
+    script["/c"] = (200, HTML, b"<p>c</p>")
+    res = fetch_url_list([f"{base}/{p}" for p in ("a", "b", "n.txt", "k", "old", "c")],
+                         str(tmp_path), policy, "html,txt", fetcher=Fetcher(policy),
+                         previous=previous)
+    text, summary = res.changes
+    assert DATE.sub('"date": "D"', text) == (
+        '{\n  "schema": 1,\n  "generator": ' + json_string(json.loads(text)["generator"])
+        + ',\n  "date": "D",\n  "first_crawl": false,\n  "partial": false,\n'
+        '  "purged": false,\n'
+        '  "counts": { "new": 1, "changed": 2, "unchanged": 3, "gone": 1 },\n'
+        '  "new": [\n'
+        f'    {{ "url": "{base}/c", "file": "{host}/c.html", "size": 8 }}\n'
+        '  ],\n  "changed": [\n'
+        f'    {{ "url": "{base}/b", "file": "{host}/b.html", "size": 12, "previous_size": 8 }},\n'
+        f'    {{ "url": "{base}/old", "file": "{host}/new.html", "size": 12, '
+        '"previous_size": 8 }\n'
+        '  ],\n  "unchanged": [\n'
+        f'    {{ "url": "{base}/a", "file": "{host}/a.html", "size": 8 }},\n'
+        f'    {{ "url": "{base}/n.txt", "file": "{host}/n.txt", "size": 4 }},\n'
+        f'    {{ "url": "{base}/k", "file": "{host}/k.html", "size": 8 }}\n'
+        '  ],\n  "gone": [\n'
+        f'    {{ "url": "", "file": "{host}/g.html" }}\n'
+        '  ]\n}\n')
+    assert summary == "Change report: 1 new, 2 changed, 3 unchanged, 1 gone (hts-changes.json)"
+    assert [os.path.basename(f) for f in res.kept] == ["k.html"]
+
+
 def test_a_url_off_the_allowlist_is_reported_without_its_query(server, tmp_path):
     """The manifest's rule for the URL requested (redact.recordable_url): a query parameter
     off the navigation allowlist gives "" (HTTrack's "no URL"), never the URL."""

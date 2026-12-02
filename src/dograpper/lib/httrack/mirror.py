@@ -14,7 +14,6 @@ suffixes), the files and the report never depend on which request finished first
 
 import logging
 import os
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
@@ -24,15 +23,12 @@ from dograpper.lib.url_filter import UrlFilters
 from dograpper.utils.progress import ProgressReporter
 from dograpper.utils.redact import redact_url
 
-from .changes import Changes
-from .crawl import (MAX_REDIRECTS, HttrackResult, RunResponses, Previous, extension_set, fetch_page,
-                    moved_request, previous_files, record_of, relink, reserve_names, save_file,
-                    sends, stamp, uncached)
+from .crawl import MAX_REDIRECTS, RunResponses, fetch_page, moved_request
 from .fetcher import Fetcher, same_host
 from .links import JS_MIMES, css_links, page_links, script_links, url_key
-from .naming import NameRegistry, mime_type, no_page, url_extension
+from .mirror_run import HttrackResult, MirrorRun, Previous, sends
+from .naming import mime_type, no_page, url_extension
 from .policy import NAVIGATION, FetchMeta, HttrackPolicy
-from .report import RunReport
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +48,7 @@ class _Entry:
 def _revalidates(own: Previous | None, carried: Previous | None, mine: bool) -> tuple:
     """(prev, carry) of an _Entry: its own record, whose validators go on the hop after the
     redirect it was recorded through, else the record its redirect chain carried, when
-    this hop is the one whose name is that file's (`mine`, crawl.sends)."""
+    this hop is the one whose name is that file's (`mine`, mirror_run.sends)."""
     if own is not None:
         return own, (own if own.redirected else None)
     return (carried._replace(redirected=False) if carried and mine else None), carried
@@ -141,27 +137,15 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
     revalidated (crawl.fetch_page); a kept file is left byte-identical and the links of a
     kept page, stylesheet or script are followed from that copy (_kept_links)."""
     fetcher = fetcher or Fetcher(policy)
-    names = NameRegistry(output_dir)
-    prev = previous_files(previous, names, output_dir, policy.cache, policy.do_not_recatch)
-    changes = Changes(output_dir, previous, policy.cache) if policy.changes else None
-    reserve_names(names, prev)
-    url_of = {e.local_path or k: e.url for k, e in (previous.files if previous else {}).items()
-              if e.url}
-    kept: set[str] = set()
-    fields: dict[str, dict] = {}  # file -> record_of() its response, or its previous record
-    exts = extension_set(include_extensions)
-    report, lock = RunReport(), threading.Lock()
+    run = MirrorRun(output_dir, policy, previous, include_extensions)
+    report, lock = run.report, run.lock
     scope = [start_rule(url)]
-    own, carry = _revalidates(prev.get(url_key(url)), None, False)
+    own, carry = _revalidates(run.previous(url), None, False)
     queue = [_Entry(url, 0, front=True, prev=own, carry=carry)]
     entry_of = {url_key(url): url}       # url_key -> URL queued for it
-    requested = {url_key(url): {url}}    # url_key -> URLs links asked for (not redirects)
-    moved: dict[str, str] = {}           # url_key -> url_key of its redirect target
-    saved: dict[str, str] = {}           # url_key -> file written from that URL
-    pages: dict[str, str] = {}           # HTML file -> URL fetched, for the link rewrite
-    scripts: dict[str, tuple] = {}       # stylesheet or script -> relink's (URL, page, css?)
+    run.asked(url)
     progress = ProgressReporter("httrack crawl")
-    state = {"bytes": 0, "front_ok": False, "front_failed": False}
+    state = {"front_ok": False, "front_failed": False}
 
     def enqueue(u: str, *, hop: int, referer: str | None, meta: FetchMeta,
                 front: bool = False, redirects: int = 0, initiator: str | None = None,
@@ -180,17 +164,25 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             return "refused"
         if depth and hop > depth:
             return "refused"
-        if skipped_by_extension(u, exts):
+        if skipped_by_extension(u, run.exts):
             report.filtered.append(redact_url(u))
             return "refused"
         if len(queue) >= policy.max_links:
             report.partial = True
             return "refused"
-        mine = carried is not None and sends(carried, u, True, names)
+        mine = carried is not None and sends(carried, u, True, run.names)
         queue.append(_Entry(u, hop, referer, meta._replace(initiator=initiator), front,
                             redirects, initiator,
-                            *_revalidates(prev.get(k), carried, mine)))
+                            *_revalidates(run.previous(u), carried, mine)))
         return "queued"
+
+    def follow(entry: _Entry, links: list, mime: str | None) -> None:
+        """Queue the links read from `entry`'s file; the URL each asks for may be recorded."""
+        for link in links:
+            got = enqueue(link.url, hop=entry.hop + 1, referer=entry.url, meta=link.meta,
+                          initiator=_initiator_of(entry, mime))
+            if got != "refused":
+                run.asked(entry_of[url_key(link.url)])
 
     def _initiator_of(entry: _Entry, mime: str | None) -> str | None:
         """A link in an HTML page has that page as initiator; one in a stylesheet or script
@@ -201,13 +193,13 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
         return fetch_page(entry.url, fetcher, report, lock, None,
                           kind="linked" if entry.referer else "navigate",
                           referer=entry.referer, meta=entry.meta, prev=entry.prev,
-                          tried=changes and changes.tried, responses=responses)
+                          tried=run.tried, responses=responses)
 
     def handle(entry: _Entry, outcome: str, final: str, res) -> None:
         safe, via = redact_url(entry.url), redact_url(entry.referer) if entry.referer else None
         if outcome == "moved":
             final = urlsplit(final)._replace(fragment="").geturl()  # htsmirror.c drops it
-            moved[url_key(entry.url)] = url_key(final)
+            run.moved(entry.url, final)
             if entry.redirects >= MAX_REDIRECTS:
                 report.errors.append((safe, "too many redirects", via))
                 state["front_failed"] |= entry.front
@@ -220,20 +212,14 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             state["front_failed"] |= entry.front and got != "queued"
             return
         if outcome == "kept":
-            kept_mime = mime_type(entry.prev.record["content_type"])
-            for link in keep(entry, res, safe, via):
-                # second copy of the loop at the end of handle()
-                got = enqueue(link.url, hop=entry.hop + 1, referer=entry.url, meta=link.meta,
-                              initiator=_initiator_of(entry, kept_mime))
-                if got != "refused":
-                    requested.setdefault(url_key(link.url), set()).add(entry_of[url_key(link.url)])
+            follow(entry, keep(entry, res, safe, via),
+                   mime_type(entry.prev.record["content_type"]))
             return
         if outcome != "ok":
             state["front_failed"] |= entry.front
             return
         state["front_ok"] |= entry.front
-        ctype = res.headers.get("content-type")
-        mime = mime_type(ctype)
+        mime = mime_type(res.headers.get("content-type"))
         scans = {"parse_scripts": policy.parse_scripts,
                  "extended_parsing": policy.extended_parsing}
         if mime == "text/html":
@@ -245,23 +231,8 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             links = script_links(res.body, entry.url, entry.referer or entry.url, **scans)
         else:
             links = []
-        mine = entry.prev.path if entry.prev and not entry.prev.redirected else None
-        path = save_file(names, entry.url, ctype, res.body, exts, report, safe, via,
-                         prefer=mine, changes=changes)
-        if path is not None:
-            saved[url_key(entry.url)] = path
-            fields[path] = record_of(res)
-            state["bytes"] += len(res.body)
-            if mime == "text/html":
-                pages[path] = entry.url
-            elif mime == "text/css" or mime in JS_MIMES:  # a script: its page's base
-                scripts[path] = (entry.url, None if mime == "text/css" else entry.referer,
-                                 mime == "text/css")
-        for link in links:
-            got = enqueue(link.url, hop=entry.hop + 1, referer=entry.url, meta=link.meta,
-                          initiator=_initiator_of(entry, mime))
-            if got != "refused":
-                requested.setdefault(url_key(link.url), set()).add(entry_of[url_key(link.url)])
+        run.save(entry.url, res, prev=entry.prev, referer=entry.referer, via=via)
+        follow(entry, links, mime)
 
     def keep(entry: _Entry, res, safe: str, via: str | None) -> list:
         """Account for the previous copy a revalidation kept; return its links. A failed
@@ -270,10 +241,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
         p = entry.prev
         failed = res.challenged or res.error is not None
         state["front_failed" if failed else "front_ok"] |= entry.front
-        names.assign(entry.url, p.record["content_type"], prefer=p.path)
-        saved[url_key(entry.url)] = p.path
-        kept.add(p.path)
-        fields[p.path] = p.record
+        run.keep(entry.url, p)
         mime = mime_type(p.record["content_type"])
         if mime not in ("text/html", "text/css", *JS_MIMES) or res.error is not None or (
                 failed and entry.front):
@@ -288,15 +256,15 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
                  "extended_parsing": policy.extended_parsing}
         if mime == "text/css":
             return _kept_links(lambda own, _: css_links(body, own, **scans), entry.url, p.path,
-                               root, url_of)
+                               root, run.recorded_url)
         if mime in JS_MIMES:  # as handle() scans a fetched script, from its page's file
             page = entry.referer
             return _kept_links(lambda own, base: script_links(body, own, base, **scans),
-                               entry.url, p.path, root, url_of, page,
-                               saved.get(url_key(page)) if page else None)
+                               entry.url, p.path, root, run.recorded_url, page,
+                               run.saved_to(page) if page else None)
         return _kept_links(lambda own, _: page_links(body, own, frame=entry.meta.dest,
                                                      robots=policy.obey_robots, **scans),
-                           entry.url, p.path, root, url_of)
+                           entry.url, p.path, root, run.recorded_url)
 
     root = os.path.realpath(output_dir)
     window = 2 * policy.connections  # responses held at once stay bounded
@@ -314,42 +282,7 @@ def mirror_site(url: str, output_dir: str, policy: HttrackPolicy, include_extens
             with lock:  # workers record into the same report
                 handle(entry, *result)
             done += 1
-            progress.update(done=len(saved), size_bytes=state["bytes"],
+            progress.update(done=run.saved_count, size_bytes=run.bytes_written,
                             queued=len(queue) - done, last_url=entry.url)
     progress.finish()
-
-    def file_of(k: str) -> str | None:
-        hops = set()
-        while k not in saved and k in moved and k not in hops:
-            hops.add(k)
-            k = moved[k]
-        return saved.get(k)
-
-    local = {k: f for k in (*saved, *moved) if (f := file_of(k))}
-    relink(pages, local, report, scripts, parse_scripts=policy.parse_scripts,
-           extended_parsing=policy.extended_parsing)
-    chosen: dict[str, tuple[bool, str]] = {}
-    for k, asked in requested.items():
-        if (f := file_of(k)) is not None:
-            for u in asked:
-                cand = (k not in saved, u)  # reached through a redirect, URL requested
-                chosen[f] = min(chosen[f], cand) if f in chosen else cand
-    stamp({f: u for f, (_, u) in chosen.items() if f not in kept}, fields, report)
-
-    report.challenged.sort()
-    report.robots_blocked.sort()
-    report.out_of_scope.sort()
-    report.filtered.sort()
-    report.kept.sort()
-    report.size_kept.sort()
-    report.errors.sort(key=lambda e: (e[0], e[1]))
-    files = sorted(set(saved.values()) - kept)
-    front_failed = state["front_failed"] and not state["front_ok"]
-    urls = {f: u for f, (_, u) in sorted(chosen.items())}
-    records = {f: {**fields[f], "redirected": r} for f, (r, _) in sorted(chosen.items())}
-    if policy.cache == 0:
-        records = uncached(records, urls, previous, output_dir)
-    report_of = changes and changes.report(dict.fromkeys(saved.values()),  # queue order
-                                           set(saved.values()) - kept, urls, fields)
-    return HttrackResult(bool(files or kept), files, len(kept), report, front_failed, urls,
-                         sorted(kept), records, report_of)
+    return run.finish(state["front_failed"] and not state["front_ok"])

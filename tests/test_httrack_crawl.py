@@ -1,4 +1,3 @@
-import hashlib
 import os
 import threading
 
@@ -183,17 +182,6 @@ def test_seeds_redirecting_to_one_target_write_one_file(server, tmp_path):
     assert list(res.urls.values()) == [f"{base}/t"]  # the seed that needed no redirect
 
 
-def test_seeds_redirecting_to_one_file_record_the_smallest_url(server, tmp_path):
-    """Whichever thread writes first, the manifest gets the same URL."""
-    base, script, _ = server
-    script["/robots.txt"] = (404, {}, b"")
-    script["/b"] = (301, {"location": "/t"}, b"")
-    script["/a"] = (301, {"location": "/t"}, b"")
-    script["/t"] = (200, HTML, b"<p>t</p>")
-    res = run([f"{base}/b", f"{base}/a"], tmp_path)
-    assert list(res.urls.values()) == [f"{base}/a"]
-
-
 def test_each_written_file_maps_to_the_url_fetched(server, tmp_path):
     """#94: the manifest records these instead of rebuilding a URL from the name."""
     base, script, _ = server
@@ -365,22 +353,6 @@ def validated(etag, body, then=None, log=None):
             return then or (304, {"etag": etag}, b"")
         return (200, {**HTML, "etag": etag, "last-modified": LM}, body)
     return reply
-
-
-def test_first_run_records_what_a_revalidation_needs(server, tmp_path):
-    base, script, _ = server
-    script["/robots.txt"] = (404, {}, b"")
-    script["/a"] = (200, {**HTML, "etag": '"a1"', "last-modified": LM}, b"<p>a</p>")
-    script["/d"] = (200, HTML, b"<p>d</p>")  # http.server always sends Date
-    script["/old"] = (301, {"location": "/new"}, b"")
-    script["/new"] = (200, {**HTML, "etag": '"n1"'}, b"<p>n</p>")
-    res = run([f"{base}/a", f"{base}/d", f"{base}/old"], tmp_path)
-    recs = {os.path.basename(p): r for p, r in res.records.items()}
-    assert recs["a.html"] == {"status": 200, "content_type": "text/html", "etag": '"a1"',
-                              "last_modified": LM, "redirected": False,
-                              "payload_md5": hashlib.md5(b"<p>a</p>").hexdigest()}
-    assert recs["d.html"]["etag"] is None and recs["d.html"]["last_modified"].endswith(" GMT")
-    assert recs["new.html"]["redirected"] is True and recs["new.html"]["etag"] == '"n1"'
 
 
 def test_304_keeps_the_previous_copy_byte_identical(server, tmp_path):
@@ -608,7 +580,7 @@ def test_seed_redirect_target_is_requested_as_htsmirror_c_requests_it(server, tm
 
 def test_failed_write_leaves_no_seed_counted_for_the_shared_file(server, tmp_path, monkeypatch):
     """Two seeds reaching one file: the write fails, so neither counts as written (#134)."""
-    from dograpper.lib.httrack import crawl
+    from dograpper.lib.httrack import crawl, mirror_run
 
     base, script, _ = server
     script["/robots.txt"] = (404, {}, b"")
@@ -619,7 +591,7 @@ def test_failed_write_leaves_no_seed_counted_for_the_shared_file(server, tmp_pat
     real_reporter = crawl.ProgressReporter
 
     class Reporter(real_reporter):
-        def update(self, *a, **kw):  # run() calls it when a seed has an outcome
+        def update(self, *a, **kw):  # fetch_seed() calls it when a seed has an outcome
             second_seed_done.set()
             super().update(*a, **kw)
 
@@ -630,35 +602,56 @@ def test_failed_write_leaves_no_seed_counted_for_the_shared_file(server, tmp_pat
         raise OSError("disk full")
 
     monkeypatch.setattr(crawl, "ProgressReporter", Reporter)
-    monkeypatch.setattr(crawl, "atomic_write_bytes", failing_write)
+    monkeypatch.setattr(mirror_run, "atomic_write_bytes", failing_write)
     res = run([f"{base}/a", f"{base}/b"], tmp_path, connections=2)
     assert res.files_downloaded == [] and res.urls == {} and res.records == {}
     assert res.front_failed
     assert [e[1].startswith("write failed") for e in res.report.errors] == [True, True]
 
 
+def test_a_file_kept_by_one_seed_is_not_written_by_another(server, tmp_path):
+    """The first claim wins: /x keeps its copy (304), then /y's redirect reaches /x with a
+    plain request (no record of its own) and a 200, whose body is not written over it."""
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/x"] = validated('"x1"', b"<p>x</p>")
+    first = run([f"{base}/x"], tmp_path)
+    script["/x"] = validated('"x1"', b"<p>x v2</p>")
+    script["/y"] = (301, {"location": "/x"}, b"")
+    res = run_update([f"{base}/x", f"{base}/y"], tmp_path, again(first, base, tmp_path),
+                     connections=1)
+    x = first.files_downloaded[0]
+    assert res.files_downloaded == [] and res.kept == [x] and res.files_skipped == 1
+    assert open(x, "rb").read() == b"<p>x</p>"
+    assert res.urls == {x: f"{base}/x"} and res.records == {x: first.records[x]}
+    assert res.success and not res.front_failed
+
+
+def test_a_seed_written_before_another_keeps_the_file_takes_another_name(server, tmp_path):
+    """/y's redirect reaches /x first, with a plain request: its 200 cannot take x.html,
+    reserved for the URL it was saved from, so it is written to x-2.html; /x then keeps
+    x.html (304). Each file records the seed that reached it."""
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/x"] = validated('"x1"', b"<p>x</p>")
+    first = run([f"{base}/x"], tmp_path)
+    script["/x"] = validated('"x1"', b"<p>x v2</p>")
+    script["/y"] = (301, {"location": "/x"}, b"")
+    res = run_update([f"{base}/y", f"{base}/x"], tmp_path, again(first, base, tmp_path),
+                     connections=1)
+    x = first.files_downloaded[0]
+    x2 = os.path.join(os.path.dirname(x), "x-2.html")
+    assert res.files_downloaded == [x2] and res.kept == [x]
+    assert open(x, "rb").read() == b"<p>x</p>" and open(x2, "rb").read() == b"<p>x v2</p>"
+    assert res.urls == {x2: f"{base}/y", x: f"{base}/x"}
+    assert res.records[x] == first.records[x] and res.records[x2]["redirected"] is True
+
+
 # -- file times: a saved file is stamped with its Last-Modified, else its Date --
 
-from dograpper.lib.httrack.crawl import file_time  # noqa: E402
+from dograpper.lib.httrack.mirror_run import file_time  # noqa: E402
 
 JAN1 = 1704067200  # LM
-
-
-@pytest.mark.parametrize("date, expected", [
-    ("Sun, 06 Nov 1994 08:49:37 GMT", 784111777),    # IMF-fixdate
-    ("Sunday, 06-Nov-94 08:49:37 GMT", 784111777),   # RFC 850
-    ("Sun Nov  6 08:49:37 1994", 784111777),         # asctime: a four-digit fifth number
-    ("Sun, 06 Nov 1994 08:49:37 +0100", 784111777),  # any zone is ignored (GMT)
-    ("Sun, 06 Nov 50 08:49:37 GMT", 2551337377),     # a two-digit year up to 50 is 20xx
-    ("Sun, 06 Nov 51 08:49:37 GMT", -572886623),     # ... above, 19xx
-    ("Wed, 32 Jan 2024 00:00:00 GMT", JAN1 + 31 * 86400),  # no range check
-    ("Thu, 01 Jan 1970 00:00:00 GMT", None),         # 0 is never applied
-    ("Sun, 06 Nov 1994", None), ("garbage", None), ("", None), (None, None),
-])
-def test_file_time_reads_dates_as_htsdate_c(date, expected):
-    """htsdate.c convert_time_rfc822 (pivot 50) and hts_tm_filetime: lenient tokens, the
-    first five numbers, the zone ignored, 0 or -1 never applied (htsdate.c:53-157, 200-208)."""
-    assert file_time(date) == expected
 
 
 def test_saved_files_get_their_last_modified_time(server, tmp_path):
@@ -675,17 +668,52 @@ def test_saved_files_get_their_last_modified_time(server, tmp_path):
     assert os.stat(b).st_mtime == file_time(res.records[b]["last_modified"]) is not None
 
 
-def test_file_time_failure_is_reported_and_the_file_kept(server, tmp_path, monkeypatch):
+def test_a_kept_file_keeps_its_file_time(server, tmp_path):
+    """Only a file this run wrote is stamped: a kept copy keeps the time it has."""
     base, script, _ = server
     script["/robots.txt"] = (404, {}, b"")
-    script["/a"] = (200, {**HTML, "last-modified": LM}, b"<p>a</p>")
+    script["/a"] = validated('"a1"', b"<p>a</p>")
+    first = run([f"{base}/a"], tmp_path)
+    a = first.files_downloaded[0]
+    os.utime(a, (1234567890, 1234567890))
+    res = run_update([f"{base}/a"], tmp_path, again(first, base, tmp_path))
+    assert res.kept == [a] and os.stat(a).st_mtime == 1234567890
+
+
+def test_report_lists_are_sorted_whichever_thread_added_them(server, tmp_path, monkeypatch):
+    """The report sorts each URL list, and the errors by URL then reason, so the fetch,
+    link-rewrite and file-time errors of the seeds' threads come out in one order."""
+    from dograpper.lib.httrack import mirror_run
+    base, script, _ = server
+    script["/robots.txt"] = (404, {}, b"")
+    script["/a"] = (200, {**HTML, "last-modified": LM}, b'<a href="b">b</a>')
+    script["/b"] = (200, {**HTML, "last-modified": LM}, b"<p>b</p>")
+    script["/z.txt"] = (200, TXT, b"z")
+    script["/m.txt"] = (200, TXT, b"m")
+    script["/off"] = (301, {"location": "http://other.invalid/x"}, b"")
+    script["/far"] = (301, {"location": "http://far.invalid/x"}, b"")
+    real = mirror_run.rewrite_links
+
+    def rewrite(body, url, *a, **kw):
+        if url.endswith("/a"):
+            raise OSError("locked")
+        return real(body, url, *a, **kw)
 
     def refuse(path, times):
         raise PermissionError("read-only")
-    monkeypatch.setattr("dograpper.lib.httrack.crawl.os.utime", refuse)
-    res = run([f"{base}/a"], tmp_path)
-    assert open(res.files_downloaded[0], "rb").read() == b"<p>a</p>" and res.success
-    assert res.report.errors == [(f"{base}/a", "file time not set: read-only", None)]
+    monkeypatch.setattr(mirror_run, "rewrite_links", rewrite)
+    monkeypatch.setattr("dograpper.lib.httrack.mirror_run.os.utime", refuse)
+    res = run([f"{base}/{p}" for p in ("z.txt", "off", "b", "gone", "m.txt", "far", "a")],
+              tmp_path)
+    assert format_report(res.report, verbose=True) == [
+        "Responses: 2xx=4, 3xx=2, 4xx=1, 5xx=0, error=0; retried: 0",
+        "Out of scope: 2", "  http://far.invalid/x", "  http://other.invalid/x",
+        "Filtered by --include-extensions: 2", f"  {base}/m.txt", f"  {base}/z.txt",
+        "Errors: 4",
+        f"  {base}/a: file time not set: read-only",
+        f"  {base}/a: link rewrite failed: locked",
+        f"  {base}/b: file time not set: read-only",
+        f"  {base}/gone: HTTP 404"]
 
 
 # -- cache modes: --cache 0 | 1 | 2 (HTTrack -C0 | -C1 | -C2) --
@@ -840,20 +868,6 @@ def test_do_not_recatch_leaves_an_erased_file_empty_without_a_request(server, tm
                                  (f"{base}/n.txt", "null-size file not recaught", None)]
     again_ = run_update(seeds, tmp_path, again(res, base, tmp_path), "html,txt")
     assert open(n, "rb").read() == b"notes" and again_.kept == []  # off: "recatching"
-
-
-def test_the_record_keeps_the_md5_of_the_payload_as_received(server, tmp_path):
-    """--changes compares a parsed page by its payload, the body before -K0 rewrote its
-    links (htschanges.c:299-345); the record keeps that MD5, the file on disk differs."""
-    base, script, _ = server
-    body = b'<a href="b">b</a>'
-    script["/robots.txt"] = (404, {}, b"")
-    script["/a"] = (200, HTML, body)
-    script["/b"] = (200, HTML, b"<p>b</p>")
-    res = run([f"{base}/a", f"{base}/b"], tmp_path)
-    a = next(f for f in res.files_downloaded if f.endswith("a.html"))
-    assert open(a, "rb").read() != body  # relinked
-    assert res.records[a]["payload_md5"] == hashlib.md5(body).hexdigest()
 
 
 # -- the responses a later browser pass reuses (#160) --
