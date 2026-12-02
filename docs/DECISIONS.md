@@ -22,6 +22,57 @@ Entry format:
 - **Pending:** <what the maintainer still has to answer, or "none">
 ```
 
+## 2026-12-01 — Wave 5 closed: 3 issues of epic #210 in 2 PRs (#220, #222)
+
+- **Decision:** two lanes, each in its own worktree. Landed in this order:
+  - #220: lane pack, #211 and then #214, as its own branch;
+  - #222: lane mirror-run, #215. The integrator rebased it onto #220.
+
+  Every commit passed the full suite on its own, in a disposable detached worktree. CI was green on 3.10 and 3.12 for each PR, and on `main` after the last merge.
+- **Why:** the zone map put #211 and #214 in the same files of the pack side, so they shared a lane in sequence. #215 lives on the download side. The maintainer chose two parallel lanes over three.
+- **Maintainer decisions during the wave** (each one is also on its issue):
+  - #211:
+    - `strip_html`'s skip rule wins, so noscript, svg and iframe text appears under `--no-extract` with the flags too;
+    - plain-mode heading offsets are exact, as in md.
+  - #214: characterization tests first, then the module.
+  - #215:
+    - one lane and one PR, with slices 0 to 2; the Navigator slice moved to #216;
+    - `unreached` is out of scope;
+    - verification: an adversarial review plus a download smoke run;
+    - the edited-manifest deviation from "byte-identical" is accepted (adversarial review 1, S3-1);
+    - the review's other S3 findings were fixed in a lane round. The integrator checked them with the review's mutants, without a second review.
+  - #219 filed (`--cache 0` and the browser pass's records) and #221 filed (a test that depends on the temp path); both need triage.
+- **Cross-checks:**
+  - pack, by the integrator, comparing `strip_html` output on `main` and on the branch: the lane's renderer turned a page's own U+E002/U+E003 into U+FFFD, which broke "byte-identical". The fix round got a failing test first (`ced60f0`).
+  - mirror-run, an independent adversarial review: verdict `land`, no S1 or S2.
+    - It ran the CLI from `main` and from the branch against one local server. Output was identical across the seeded list, the crawl, the cache modes, redirects, write failures, `--connections 8`, fire-engine and the browser fallback, except for the accepted edited-manifest case.
+    - It found five S3s. Mutants of the report sort, the secret redaction and the seed relink survived the full suite; the new tests now kill all seven.
+  - mirror-run, a download smoke run on `main` and on the HEAD: the seeded list and the crawl, each as a first run, an update and an update after one page changed. Files and `hts-changes.json` were identical on both sides.
+  - the rebase of #222: the only conflict was in this file, and the changed lines outside it were identical to the lane's.
+  - no linearity test failed during the wave, so the known-flakes list left the root `CLAUDE.md`.
+- **Outside the zone:** none. The mirror-run lane edited only the imports of `browser.py` and `test_download_httrack_profile.py`, both named in its brief.
+- **What the briefs and the protocol got wrong** (input for the next wave):
+  - #211 demanded byte-identical text, but its brief asked for no comparison of output on `main` and the branch. The lane's tests and code-review passed a change to a page's own characters.
+  - #215 demanded byte-identical output, though unifying two walkers had to pick one rule for a case where they disagreed. The lane recorded that choice, yet also wrote "no behaviour changed".
+  - #215's characterization tests did not pin the report sort, the secret redaction (ADR-0011) or the seed relink. Only mutants showed it.
+  - A lane report named the wrong Python version for its suite runs (3.12 for a 3.13 venv).
+  - `land-rebase.sh` stopped with exit 6 on this file's newest-first, unnumbered entries. Its renumber step assumes numbered entries appended at the end.
+  - A lane left a scratch worktree with an uncommitted edit, and removing it took `--force`.
+  - The adversarial reviewer left `tail -f` processes behind, which kept its task open.
+- **Environment changes from the retro:** all in the user's environment, outside the repo:
+  - the lane protocol asks, for a refactor or a "byte-identical" criterion, for a diff of the base's and the branch's output on real artifacts, and for a test that fails when each guard the refactor moves is removed;
+  - an experiment in a disposable detached worktree is committed there, so removing the worktree needs no `--force`;
+  - each suite line in a lane report names the interpreter version (`python -V`);
+  - `renumber-decisions.py` leaves a log with no numbered entries as it is, so `land-rebase.sh` no longer stops on this file.
+  - Not done, by choice: a rule against background processes left by a verifier subagent.
+- **Rejected:**
+  - three lanes, one per issue: #211 and #214 share pack's files;
+  - a second opus review of the S3 round: it touched only tests, one docstring and four lock lines, and the review's mutants checked them.
+- **Pending:**
+  - #212 and #216 are unblocked and need grooming;
+  - #219 and #221 need triage;
+  - #152 (wave 4 `feat/fire-engine-login`) still has no PR.
+
 ## 2026-12-01 — Wave 5 lane pack: one plain-text renderer (#211), Page selection module (#214)
 
 - **Decision:** #211: `html_stripper.render_plain()` returns `strip_html`'s text and the headings; the text is rendered without heading markers, so it is byte-identical to `strip_html`. A second rendering with start/end markers gives each heading's place as a count of non-whitespace characters, found again in the text. #214: `commands/_page_selection.py` holds `select_pages()` (stages 3 to 6b, one `Selection` result) and `commit_state()`; `PACK_STATE_FILENAME` lives there and `pack.py` re-exports it.
