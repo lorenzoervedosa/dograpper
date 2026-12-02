@@ -337,6 +337,7 @@ def test_fire_engine_login_refuses_an_empty_user_agent(tmp_path, given):
                                    "--browser-login", *given])
     assert res.exit_code == 2
     assert "--browser-login cannot present an empty or blank User-Agent" in res.output
+    assert "(from .dograpper.json)" not in res.output  # given on the command line
 
 
 def test_fire_engine_probe_that_cannot_listen_exits_1_in_one_line(site, headed, tmp_path,
