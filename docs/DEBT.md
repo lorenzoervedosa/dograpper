@@ -155,3 +155,7 @@ Entry format, grouped under one heading per issue or PR:
 - **The nightly lock is one exact build, so every new nightly needs a code, fixture, ADR and DECISIONS change.** `MEASURED_VERSIONS` in `src/dograpper/utils/api_reference/rustdoc.py` pins `1.102.0-nightly (6905905bb `. ⏸ **accepted: ADR-0009 and the maintainer accept only measured builds; fix (a measured range, or a refresh script) when a user mirrors docs.rs and reports pages kept whole.**
 - **The nightly fixture is one struct and exercises only the notable-trait tooltip difference.** `tests/fixtures/rustdoc/nightly/`. ⏸ **accepted: the rest of the nightly markup is covered by the acceptance measurement, not a test; fix when a nightly markup change slips past the measured build.**
 - **`span.tooltip` is skipped in every section, not only in signatures.** `rustdoc.py` skip rule. ⏸ **accepted: the `a.tooltip` rule was already section-wide and no measured page has another tooltip span; fix if a split record loses text to a tooltip span.**
+
+## Mirror-run module, the run lock (#215, 2026-12-01)
+
+- **Taking `MirrorRun`'s lock away from the claim loop, from `keep` or from the whole run, or moving the write inside it, leaves the suite green.** `MirrorRun` (`src/dograpper/lib/httrack/mirror_run.py`); mutants M1a, M1b, M1c and M1e of the wave 5 adversarial review. ⏸ **accepted: races are hard to pin in a test, and today only `mirror_site` reaches those paths from several threads, always under the lock; fix with #216, when the browser pass moves onto the module and calls them from its own loop.**
