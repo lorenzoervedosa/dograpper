@@ -309,11 +309,12 @@ def _run_download_cascade(
                    "are refused, as are values with CR, LF or NUL.")
 @click.option('--cookies', type=click.Path(dir_okay=False, writable=True), default=None,
               metavar='FILE',
-              help="[httrack] Netscape cookies.txt jar, as HTTrack -%K: its matching cookies "
-                   "are sent (#HttpOnly_ lines included), every Set-Cookie of the run is taken "
-                   "in, and the jar is written back to FILE at the end, created owner-only "
-                   "(0600) when missing. A --header 'Cookie: …' line wins over it. Default: no "
-                   "cookie is sent or kept.")
+              help="[httrack, fire-engine] Netscape cookies.txt jar, as HTTrack -%K: its "
+                   "matching cookies are sent (#HttpOnly_ lines included), every Set-Cookie of "
+                   "the run is taken in, and the jar is written back to FILE at the end, "
+                   "created owner-only (0600) when missing. A --header 'Cookie: …' line wins "
+                   "over it. Default: no jar file; httrack sends no cookie, and fire-engine "
+                   "keeps the site's cookies for the run alone.")
 @click.option('--browser-headers/--no-browser-headers', default=True,
               help="[httrack] Send the headers a browser sends, as HTTrack -%Q: Sec-Fetch-* and "
                    "Upgrade-Insecure-Requests to an https or loopback URL, and, when "
@@ -322,11 +323,14 @@ def _run_download_cascade(
                    "https) client hints. Default: on; --no-browser-headers sends HTTrack's "
                    "plain header set.")
 @click.option('--browser-login', is_flag=True, default=False,
-              help="[httrack] Before the run, open a Chromium window on the start URL: log in, "
-                   "or pass a challenge, as a person, then press Enter in the terminal. The "
-                   "run then uses that browser's cookies and its own User-Agent (so "
-                   "--user-agent is refused); with --cookies FILE the cookies are saved for "
-                   "reuse. Needs Playwright and a display. Default: off.")
+              help="[httrack, fire-engine] Before the run, open a Chromium window on the start "
+                   "URL: log in, or pass a challenge, as a person, then press Enter in the "
+                   "terminal. The run then uses that browser's cookies. Under httrack it also "
+                   "uses the browser's own User-Agent (so --user-agent is refused); under "
+                   "fire-engine the window presents the run's User-Agent and client hints "
+                   "instead, the impersonated profile's or --user-agent's. With --cookies FILE "
+                   "the cookies are saved for reuse. Needs Playwright and a display. Default: "
+                   "off.")
 @click.option('--no-robots', is_flag=True, default=False,
               help="[httrack, fire-engine] Ignore robots.txt")
 @click.option('--connections', type=click.IntRange(min=1), default=4, show_default=True,
@@ -470,7 +474,7 @@ def download(ctx: click.Context, url: str, output: str, depth: int, headless: bo
         files_downloaded, files_skipped, report_lines, fetched, records = run_fire_engine(
             url, output, depth, delay, include_extensions, headless,
             bool(ctx.obj.get('VERBOSE')), policy_kw, from_config, _discover_urls, filters,
-            previous=manifest_data, proxy=proxy, impersonate=impersonate,
+            previous=manifest_data, proxy=proxy, impersonate=impersonate, **run_kw,
         )
     else:
         files_downloaded, files_skipped, fetched = _run_download_cascade(

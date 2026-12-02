@@ -126,22 +126,35 @@ def test_httrack_flag_with_wget_is_usage_error(tmp_path, flag):
 
 
 @pytest.mark.parametrize("downloader", ["wget", "fire-engine"])
-@pytest.mark.parametrize("given, config, flag", [
-    (["--cookies", "c.txt"], None, "--cookies"),
-    ([], {"cookies": "c.txt"}, "--cookies"),
-    (["--no-browser-headers"], None, "--browser-headers/--no-browser-headers"),
-    (["--browser-headers"], None, "--browser-headers/--no-browser-headers"),  # even at default
-    ([], {"browser-headers": False}, "--browser-headers/--no-browser-headers"),
-    (["--browser-login"], None, "--browser-login"),
-    ([], {"browser-login": True}, "--browser-login"),
+@pytest.mark.parametrize("given, config", [
+    (["--no-browser-headers"], None),
+    (["--browser-headers"], None),  # even at its default
+    ([], {"browser-headers": False}),
 ])
 def test_httrack_only_flag_under_another_downloader_is_usage_error(tmp_path, downloader,
-                                                                   given, config, flag):
-    """#169-#171: the [httrack] flags have no fire-engine counterpart (#152) nor a wget one."""
+                                                                   given, config):
+    """#170: --browser-headers has no fire-engine counterpart, whose identity is the
+    impersonated browser's (#152), nor a wget one."""
     res = run(str(tmp_path / "o"), "--downloader", downloader, *given,
               config=_config(tmp_path, **config) if config else None)
     assert res.exit_code == 2
-    assert f"{flag} requires --downloader httrack\n" in res.output
+    assert "--browser-headers/--no-browser-headers requires --downloader httrack\n" \
+        in res.output
+
+
+@pytest.mark.parametrize("given, config, flag", [
+    (["--cookies", "c.txt"], None, "--cookies"),
+    ([], {"cookies": "c.txt"}, "--cookies"),
+    (["--browser-login"], None, "--browser-login"),
+    ([], {"browser-login": True}, "--browser-login"),
+])
+def test_a_jar_flag_under_wget_is_usage_error(tmp_path, given, config, flag):
+    """#169, #171: --cookies and --browser-login belong to the httrack engine's profiles,
+    fire-engine included (#152)."""
+    res = run(str(tmp_path / "o"), *given,
+              config=_config(tmp_path, **config) if config else None)
+    assert res.exit_code == 2
+    assert f"{flag} requires --downloader httrack or fire-engine" in res.output
     assert not os.path.exists(tmp_path / "c.txt")
 
 

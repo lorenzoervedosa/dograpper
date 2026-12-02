@@ -34,7 +34,21 @@ fetch por origem:
 3. **Resolução manual de desafio em navegador real** (human-in-the-loop): quando
    um desafio persiste, abre um navegador visível para o usuário resolver; a
    sessão validada (cookies, UA, client-hints) é reaproveitada pelas demais
-   requisições da mesma origem e persistida entre execuções.
+   requisições da mesma origem e persistida entre execuções. (Substituído em
+   2026-11-25 pela emenda a seguir, #152.)
+
+   **Emenda de 2026-11-25:** com
+   `--browser-login`, um navegador visível abre no start URL no início da
+   execução, antes do primeiro pedido (não quando um desafio persiste), e o
+   usuário resolve o desafio, ou faz login, à mão. Os cookies da janela entram
+   no jar da execução, que as demais requisições da origem usam. A janela
+   apresenta a identidade imitada: o User-Agent e os client hints `sec-ch-ua*`
+   vêm de uma sonda local (um pedido do `curl_cffi` com o mesmo alvo a um
+   listener descartável em 127.0.0.1), ou do `--user-agent` explícito; o
+   User-Agent do navegador nunca substitui o do perfil. A persistência entre
+   execuções é opt-in, pelo `--cookies FILE` (lido no início, regravado no fim,
+   dono-só quando novo); o User-Agent não é persistido. (Decisões do
+   mantenedor no #152; detalhes na seção "Login no navegador e cookies".)
 
 Restrições inegociáveis:
 
@@ -69,7 +83,8 @@ e cada fatia é um PR próprio, começando pelo caso observado:
    do usuário (sem escalonamento); resolução manual em navegador real.
 2. **Fatias seguintes, só quando um site real exigir:** escalonamento/rotação
    de proxy, persistência de sessão entre execuções, cache compartilhado,
-   detecção de outros WAFs.
+   detecção de outros WAFs. (Em 2026-11-25 a persistência de sessão saiu
+   desta lista: chegou com o item 3, pelo `--cookies FILE`, #152.)
 
 ## Fatia 2 (#130)
 
@@ -190,7 +205,59 @@ Evidência: `docs/discovery/firecrawl-header-behavior.md`.
     `Disallow: /path/` não bloqueia `/path`; o Firecrawl bloqueia `/path`
     também quando `/path/` é proibido.
 
-## Estado da decisão (2026-11-18)
+## Login no navegador e cookies (#152)
+
+Decisões do mantenedor de 2026-11-25; a execução do `httrack` é a mesma
+(`commands/_run_jar.py`).
+
+- **O transporte guarda cookies só no jar da execução.** A sessão do `curl_cffi`
+  sai com `discard_cookies=True`: ela não guarda cookie nenhum, cada pedido
+  começa o motor de cookies do curl vazio e, sem redirect seguido pelo curl,
+  todo `Cookie` no fio vem do jar. O `CurlCffiFetcher` repassa o `Cookie` do
+  jar ao curl e entrega ao jar todo `Set-Cookie` de toda resposta, inclusive
+  os repetidos e o de uma transferência abortada pelo `stop=`, como os bytes
+  latin-1 do fio. A resposta de um proxy ao `CONNECT` não é resposta do site:
+  quando só o proxy respondeu (o status do alvo fica 0), nenhum cookie dela
+  entra no jar, como em nenhum navegador. Sem `--cookies FILE` e sem login, a execução ainda tem um
+  jar, só dela: os cookies que o site põe voltam nos pedidos seguintes, como
+  a store do `curl_cffi` fazia, agora presos ao host do start e compartilhados
+  entre as conexões.
+- **A sonda de identidade.** Nem o repositório nem a API Python do
+  `curl_cffi` expõem o User-Agent de um alvo `impersonate`: ele mora dentro do
+  libcurl-impersonate. `CurlCffiFetcher.probe_identity()` manda um pedido, numa
+  sessão nova do mesmo alvo e sem proxy (nem o do ambiente), com os mesmos
+  headers que o crawl manda, a um listener descartável em 127.0.0.1, que guarda
+  o pedido só em memória; o User-Agent e os `sec-ch-ua*` gravados são os do
+  crawl. Sem tabela de alvos para manter, sem rede.
+- **A janela apresenta a identidade.** O Playwright põe o User-Agent
+  (`user_agent` do contexto) e os hints como `extra_http_headers`, no lugar dos
+  do Chromium; só o `user_agent` deixaria as marcas do próprio Chromium no
+  `sec-ch-ua` (medido no Chromium 145 headless). Resíduo aceito: o JavaScript
+  da página lê em `navigator.userAgentData` as marcas do Chromium e em
+  `navigator.platform` a plataforma dele (`Linux x86_64` ao lado de um
+  User-Agent de Windows); e quando o crawl não manda hint nenhum (User-Agent
+  explícito, ou um alvo `firefox` ou `safari`, cujos navegadores não mandam
+  hints), a janela manda os do Chromium, e um User-Agent de Firefox ou Safari
+  sai ao lado das marcas do Chromium, par que nenhum navegador real manda
+  (`docs/DEBT.md`). A janela sai pelo mesmo `--proxy` do crawl, porque
+  um cookie de liberação pode estar preso ao IP; as credenciais vão ao
+  Playwright separadas da URL, como `split_proxy()` as dá ao curl (decisão do
+  mantenedor, 2026-11-25).
+- **User-Agent.** Sob o `fire-engine`, `--user-agent` ou `--header
+  'User-Agent: …'` junto de `--browser-login` é aceito, e a janela o
+  apresenta; sob o `httrack` continua exit 2, porque lá o User-Agent da
+  execução é o do navegador.
+- **`--browser-headers` continua só do `httrack`.** A identidade do
+  `fire-engine` vem do navegador imitado.
+
+## Estado da decisão (2026-11-18; atualizado em 2026-11-25)
+
+**Atualização de 2026-11-25 (#152):** o item 3 está entregue. `--browser-login`
+e `--cookies FILE` valem no `fire-engine` (seção "Login no navegador e
+cookies"), e o start URL ainda desafiado sem `--browser-login` continua exit 1,
+agora sugerindo `--browser-login`, além de `--proxy` e `--downloader wget`. O
+texto abaixo descreve o estado antes dessa entrega.
+
 
 Entregue pelas fatias 1 e 2: itens 1 e 2 da decisão, com um proxy único vindo
 de `--proxy` (ou da chave `proxy` do `.dograpper.json`), sem escalonamento.
@@ -200,7 +267,7 @@ quando o start URL (ou toda URL semeada) continua desafiado mesmo com o
 fingerprint de navegador, a execução falha alto (exit 1) e a mensagem manda
 tentar `--proxy` com outro IP ou `--downloader wget`; uma página desafiada no
 meio do crawl só entra no relatório. A decisão continua valendo; falta a fatia
-que a entrega.
+que a entrega. (Substituído em 2026-11-25 pela atualização acima.)
 
 ## Consequências
 
@@ -211,3 +278,5 @@ que a entrega.
 - O perfil `httrack` e o `wget` não mudam.
 - A persistência de sessão e o cache compartilhado, quando chegarem, não podem
   colidir com o `.dograpper-manifest.json` nem com o PR3 (#78) do `httrack`.
+  A de sessão chegou em 2026-11-25 como o `--cookies FILE` (#152): um arquivo
+  do usuário, à parte do manifest, o mesmo jar do `httrack`.

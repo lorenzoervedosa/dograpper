@@ -61,11 +61,17 @@ _NO_DISPLAY = ("--browser-login opens a browser window, and there is no display 
                "FILE, then run here with --cookies FILE alone.")
 
 
-def run_browser_login(url: str, wait) -> tuple[list[dict], str]:
+def run_browser_login(url: str, wait, identity: dict[str, str] | None = None,
+                      proxy: tuple[str, tuple[str, str] | None] | None = None
+                      ) -> tuple[list[dict], str]:
     """--browser-login (#171): a headed Chromium on `url`, where a person logs in or passes a
-    challenge; `wait()` returns once they are done (the command's terminal dialog). Returns
-    (the context's cookies, the browser's own navigator.userAgent). RuntimeError, with the
-    fix, when Playwright or a display is missing."""
+    challenge; `wait()` returns once they are done (the command's terminal dialog).
+    `identity` (fire-engine, #152): the headers the window presents, lowercase names: its
+    User-Agent, and the rest (the sec-ch-ua* hints) on every request of the window. `proxy`
+    (fire-engine's --proxy): the window's, as split_proxy() gives it, (URL without
+    credentials, (user, password) or None). Returns (the context's cookies,
+    navigator.userAgent). RuntimeError, with the fix, when Playwright or a display is
+    missing."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -78,7 +84,7 @@ def run_browser_login(url: str, wait) -> tuple[list[dict], str]:
         browser = _launch(p, headless=False)
         try:
             try:
-                context = browser.new_context()
+                context = browser.new_context(**_presenting(identity), **_through(proxy))
                 context.new_page().goto(url, wait_until="commit")  # the person waits for the rest
             except Exception as e:
                 raise _login_error(url, e) from None
@@ -92,6 +98,26 @@ def run_browser_login(url: str, wait) -> tuple[list[dict], str]:
             return cookies, agent
         finally:
             browser.close()
+
+
+def _presenting(identity: dict[str, str] | None) -> dict:
+    """The context options that present `identity`: Playwright sets the User-Agent, and the
+    hints as extra headers in their own slots (its user_agent alone keeps Chromium's brands
+    in sec-ch-ua). navigator.userAgentData stays Chromium's (docs/DEBT.md)."""
+    if identity is None:
+        return {}
+    rest = {name: value for name, value in identity.items() if name != "user-agent"}
+    return {"user_agent": identity.get("user-agent"), "extra_http_headers": rest}
+
+
+def _through(proxy: tuple[str, tuple[str, str] | None] | None) -> dict:
+    """The context option that sends the window through `proxy`, as the crawl goes (a
+    clearance cookie may be tied to the IP address), its credentials apart from the URL."""
+    if proxy is None:
+        return {}
+    server, auth = proxy
+    return {"proxy": {"server": server,
+                      **({"username": auth[0], "password": auth[1]} if auth else {})}}
 
 
 def _login_error(url: str, e: Exception) -> RuntimeError:

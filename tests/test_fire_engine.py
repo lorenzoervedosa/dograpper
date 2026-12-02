@@ -6,9 +6,11 @@ library against the local `server` fixture, skipped when the extra is absent.
 No test touches the network.
 """
 import base64
+import email.message
 import gzip
 import json
 import logging
+import socket
 import sys
 import time
 from http.server import BaseHTTPRequestHandler
@@ -22,6 +24,7 @@ from dograpper.lib.fire_engine import fetcher as fire_fetcher
 from dograpper.lib.fire_engine.fetcher import (CurlCffiFetcher, _MISSING,
                                                _default_session_factory, split_proxy)
 from dograpper.lib.httrack import fetcher as httrack_fetcher
+from dograpper.lib.httrack.cookies import Jar
 from dograpper.lib.httrack.policy import build_policy, decoder_module
 from tests.test_httrack_fetcher import EMPTY_USER_AGENT, SITE_REPLY
 
@@ -29,10 +32,19 @@ from tests.test_httrack_fetcher import EMPTY_USER_AGENT, SITE_REPLY
 LM = "Mon, 01 Jan 2024 00:00:00 GMT"
 
 
+class FakeHeaders(dict):
+    """curl_cffi's response headers as the transport reads them: items(), and the raw byte
+    pairs its Set-Cookie adapter reads (the run's jar, #152)."""
+
+    @property
+    def raw(self):
+        return [(k.encode("latin-1"), v.encode("latin-1")) for k, v in self.items()]
+
+
 class FakeResp:
     def __init__(self, status=200, headers=None, content=b"<html>ok</html>", chunks=None):
         self.status_code = status
-        self.headers = headers or {}
+        self.headers = FakeHeaders(headers or {})
         self.chunks = chunks if chunks is not None else [content]
 
 
@@ -827,3 +839,198 @@ def test_real_stop_is_asked_once_a_transfer_with_no_body_ends(server):
                              stop=lambda status, h: asked.append(h) or True)
 
     assert res.stopped and asked[0]["content-length"] == "0"
+
+
+# -- the run's cookie jar on the curl_cffi transport (#152) ---------------------------------
+
+def _set_cookies(*lines):
+    msg = email.message.Message()  # http.server writes each line: repeated headers stay apart
+    for line in lines:
+        msg["Set-Cookie"] = line
+    return msg
+
+
+def test_real_every_set_cookie_of_a_response_lands_in_the_jar_and_goes_back_out(server):
+    base, script, _ = server
+    log = []
+    script["/a"] = (200, _set_cookies("a=1; Path=/", "b=2; Path=/; Expires=Wed, 01 Jan 2098 "
+                                      "00:00:00 GMT"), b"")
+    script["/b"] = recorded(log, (200, {}, b""))
+    jar = Jar(None, "127.0.0.1")
+    fetcher = real_fetcher(cookies=jar)
+
+    fetcher.get(base + "/a", kind="navigate")
+    fetcher.get(base + "/b", kind="navigate")
+
+    assert jar.header(base + "/") == "a=1; b=2"
+    assert log[0]["Cookie"] == "a=1; b=2"
+
+
+@pytest.mark.parametrize("jar", [None, Jar(None, "127.0.0.1")], ids=["no-jar", "jar"])
+def test_real_no_cookie_goes_out_that_the_jar_does_not_hold(server, jar):
+    """curl_cffi keeps no cookie of its own: a cookie the jar refuses (Secure over plain
+    http), or any cookie when the run has no jar, never comes back on a later request."""
+    base, script, _ = server
+    log = []
+    script["/a"] = (200, _set_cookies("s=1; Path=/; Secure", "t=2; Path=/"), b"")
+    script["/b"] = recorded(log, (200, {}, b""))
+    fetcher = real_fetcher(cookies=jar)
+
+    fetcher.get(base + "/a", kind="navigate")
+    fetcher.get(base + "/b", kind="navigate")
+
+    assert log[0].get("Cookie") == (None if jar is None else "t=2")
+
+
+def test_real_a_transfer_stopped_at_the_headers_still_feeds_the_jar(server):
+    """The stdlib path takes Set-Cookie before `stop` drops the connection; the curl writer's
+    abort keeps that order: the headers curl read go to the jar."""
+    base, script, _ = server
+    hdrs = _set_cookies("u=1; Path=/")
+    hdrs["Content-Type"] = "text/plain"
+    script["/big"] = (200, hdrs, b"x" * (4 << 20))
+    jar = Jar(None, "127.0.0.1")
+
+    res = real_fetcher(cookies=jar).get(base + "/big", kind="navigate",
+                                        stop=lambda status, h: True)
+
+    assert res.stopped and jar.header(base + "/") == "u=1"
+
+
+# -- the identity probe of --browser-login (#152) -------------------------------------------
+
+@pytest.mark.parametrize("kw", [{}, {"impersonate": "chrome_android"},
+                                {"user_agent": FIREFOX_UA}],
+                         ids=["chrome", "chrome_android", "user-agent"])
+def test_real_the_identity_probe_records_what_the_crawl_sends(server, kw):
+    """No impersonate target exposes its User-Agent: a request to a throwaway listener on
+    127.0.0.1 records it, with the hints, exactly as the crawl's requests carry them."""
+    base, script, _ = server
+    log = []
+    script["/p"] = recorded(log, (200, {}, b""))
+    fetcher = real_fetcher(**kw)
+
+    probed = fetcher.probe_identity()
+    fetcher.get(base + "/p", kind="navigate")
+
+    sent = {k.lower(): v for k, v in log[0].items()
+            if k.lower() in ("user-agent", *CLIENT_HINTS)}
+    assert probed == sent and "Mozilla/5.0" in probed["user-agent"]
+    assert ("sec-ch-ua" in probed) == ("user_agent" not in kw)
+    assert len(log) == 1  # the probe never reaches the site
+
+
+def test_real_the_identity_probe_goes_through_no_proxy(server):
+    """The probe is a local request: neither --proxy nor its credentials see it."""
+    base, _, seen = server
+    fetcher = real_fetcher(proxy=base.replace("http://", "http://user:pw@"))
+    assert "Chrome/" in fetcher.probe_identity()["user-agent"]
+    assert seen == []
+
+
+def test_real_download_keeps_the_sites_cookies_for_the_run_alone(server, tmp_path):
+    """No --cookies, no login: the run still has a jar, the only place the transport keeps
+    cookies (#152), so a cookie the site sets goes back on the run's later requests, as
+    curl_cffi's own store did; nothing keeps it after the run."""
+    pytest.importorskip("curl_cffi")
+    base, script, _ = server
+    _docs_site(script)
+    status, hdrs, body = script["/docs/"]
+    script["/docs/"] = (status, {**hdrs, "Set-Cookie": "s=1; Path=/"}, body)
+    log = []
+    script["/docs/a.html"] = recorded(log, script["/docs/a.html"])
+
+    result = CliRunner().invoke(
+        cli, ["download", f"{base}/docs/", "-o", str(tmp_path / "m"),
+              "--downloader", "fire-engine", *FAST])
+
+    assert result.exit_code == 0, result.output
+    assert log[0]["Cookie"] == "s=1"
+
+
+class _ProbeSession:
+    """A session that sends the probe listener `head` (None: never connects), then closes."""
+
+    def __init__(self, head):
+        self.head, self.closed = head, False
+
+    def request(self, method, url, **kw):
+        if self.head is not None:
+            with socket.create_connection(("127.0.0.1", int(url.rsplit(":", 1)[1].strip("/")))) \
+                    as conn:
+                conn.sendall(self.head)
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("head", [b"GET / HTTP/1.1\r\nUser-Agent: X/1", None],
+                         ids=["cut-short", "no-request"])
+def test_the_identity_probe_fails_loud_without_a_whole_request(head):
+    """A head cut short, or no request at all, is no identity: never a partial one."""
+    session = _ProbeSession(head)
+    fetcher = CurlCffiFetcher(build_policy(timeout=1), session_factory=lambda imp, t: session)
+    with pytest.raises(RuntimeError, match="identity probe on 127.0.0.1 got no whole request"):
+        fetcher.probe_identity()
+    assert session.closed
+
+
+@pytest.mark.parametrize("reply", [
+    b"HTTP/1.1 407 Proxy Authentication Required\r\nSet-Cookie: planted=BYPROXY; Path=/\r\n"
+    b"Content-Length: 0\r\n\r\n",
+    b"HTTP/1.1 200 Connection established\r\nSet-Cookie: planted=BYPROXY; Path=/\r\n\r\n",
+], ids=["407", "200-then-broken-tunnel"])
+def test_real_a_proxys_answer_to_connect_sets_no_cookie_of_the_site(raw_server, tmp_path,
+                                                                    reply):
+    """The headers of a proxy's answer to CONNECT are the proxy's, never the site's: neither
+    the jar nor --cookies FILE takes a cookie from them, as no browser does (adversarial
+    review 1 of #152, S2-1). `raw_server` is the proxy; the site is never reached."""
+    pytest.importorskip("curl_cffi")
+    proxy, heads = raw_server(reply)
+    jar = tmp_path / "cookies.txt"
+
+    result = CliRunner().invoke(
+        cli, ["download", "https://docs.example.invalid/docs/", "-o", str(tmp_path / "m"),
+              "--downloader", "fire-engine", "--proxy", proxy, "--cookies", str(jar),
+              "--retries", "0", *FAST])
+
+    assert result.exit_code == 1, result.output
+    assert heads and heads[0].startswith(b"CONNECT docs.example.invalid:443 ")
+    assert "BYPROXY" not in jar.read_text()
+
+
+def test_real_the_identity_probe_fails_loud_without_a_user_agent():
+    """No User-Agent on the wire (an empty or blank one given) is no identity a window can
+    present: never Chromium's own in its place."""
+    with pytest.raises(RuntimeError, match="identity probe recorded no User-Agent"):
+        real_fetcher(user_agent="   ").probe_identity()
+
+
+def test_the_identity_probe_listens_on_loopback_alone(monkeypatch):
+    """The probe's listener binds 127.0.0.1, never every interface: no other machine can
+    reach it (adversarial review 1 of #152, S3-2)."""
+    bound, create_server = [], socket.create_server
+    monkeypatch.setattr(socket, "create_server",
+                        lambda address, *a, **kw: bound.append(address)
+                        or create_server(address, *a, **kw))
+    session = _ProbeSession(b"GET / HTTP/1.1\r\nUser-Agent: X/1\r\n\r\n")
+    fetcher = CurlCffiFetcher(build_policy(timeout=1), session_factory=lambda imp, t: session)
+
+    assert fetcher.probe_identity() == {"user-agent": "X/1"}
+    assert bound == [("127.0.0.1", 0)]
+
+
+def test_real_the_identity_probe_ignores_the_environments_proxy(server, monkeypatch):
+    """libcurl reads http_proxy, HTTPS_PROXY and ALL_PROXY on its own; the probe is a local
+    request, so no proxy of the environment sees it, as no --proxy does (S3-2)."""
+    pytest.importorskip("curl_cffi")
+    base, _, seen = server
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, base)
+        monkeypatch.setenv(name.upper(), base)
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    fetcher = CurlCffiFetcher(build_policy(timeout=2))
+
+    assert "Chrome/" in fetcher.probe_identity()["user-agent"]
+    assert seen == []

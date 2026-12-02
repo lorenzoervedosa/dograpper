@@ -30,14 +30,17 @@ from ._run_jar import RunJar
 
 logger = logging.getLogger(__name__)
 
-# The [httrack] options of `download` (single list; sync forwards these plus --downloader).
-PROFILE_OPTIONS = ('user_agent', 'header', 'no_robots', 'connections', 'max_conn_rate',
-                   'max_bandwidth', 'timeout', 'retries', 'max_links', 'max_retry_after',
-                   'disable_security_limits', 'no_parse_scripts', 'no_extended_parsing',
-                   'cache', 'updatehack', 'do_not_recatch', 'changes')
-# The [httrack] options of `download`, which fire-engine lacks (#152); sync forwards them too.
-HTTRACK_OPTIONS = ('cookies', 'browser_headers', 'browser_login')
-# Of them, the ones the profile runner takes (run_httrack keyword arguments), not the policy
+# The [httrack, fire-engine] options of `download` (single list; sync forwards these plus
+# --downloader).
+PROFILE_OPTIONS = ('user_agent', 'header', 'cookies', 'browser_login', 'no_robots',
+                   'connections', 'max_conn_rate', 'max_bandwidth', 'timeout', 'retries',
+                   'max_links', 'max_retry_after', 'disable_security_limits',
+                   'no_parse_scripts', 'no_extended_parsing', 'cache', 'updatehack',
+                   'do_not_recatch', 'changes')
+# The [httrack] options of `download`, which fire-engine lacks: its identity is the
+# impersonated browser's (#152); sync forwards them too.
+HTTRACK_OPTIONS = ('browser_headers',)
+# Of the options, the ones the profile runners take (keyword arguments), not the policy
 _RUN_OPTIONS = ('cookies', 'browser_login')
 # --no-X flags: the policy holds the positive switch
 _NEGATED = {'no_robots': 'obey_robots', 'no_parse_scripts': 'parse_scripts',
@@ -58,7 +61,7 @@ def config_note(from_config: bool) -> str:
 
 def resolve_profile(ctx: click.Context, merged_params: dict, downloader: str):
     """Return (policy_kw, from_config, run_kw) for the profile options, `run_kw` the
-    _RUN_OPTIONS for run_httrack. A value not set on the command line goes through its
+    _RUN_OPTIONS for the profile runner. A value not set on the command line goes through its
     option's click type (ranges, booleans), so config gets the CLI's checks and messages;
     under wget a profile option, and under any downloader but httrack an [httrack] one,
     given on the command line or set away from its default in config, is a usage error."""
@@ -94,10 +97,18 @@ def resolve_profile(ctx: click.Context, merged_params: dict, downloader: str):
     header_ua, headers = user_headers(values.pop('header'), config_note('header' in from_config))
     user_agent = checked_user_agent(values['user_agent'],
                                     config_note('user_agent' in from_config))
-    login = run_kw["browser_login"]  # its User-Agent is the browser's, known after the login
+    # httrack's login User-Agent is the browser's, known after the login; fire-engine's
+    # window presents the run's (#152)
+    login = run_kw["browser_login"] and downloader == 'httrack'
     agent = single_user_agent({"--user-agent": user_agent,
                                "--header 'User-Agent: …'": header_ua,
                                "--browser-login": "" if login else None})
+    # a window always sends one, and curl drops a blank one
+    if run_kw["browser_login"] and not login and agent is not None and not agent.strip():
+        src = config_note(('user_agent' if user_agent is not None else 'header') in from_config)
+        raise click.UsageError("--browser-login cannot present an empty or blank User-Agent "
+                               "in its window; give one, or none to present the "
+                               f"--impersonate profile's{src}")
     values['user_agent'] = None if login else agent
     policy_kw = {_NEGATED.get(k, k): (not v if k in _NEGATED else v) for k, v in values.items()}
     policy_kw['headers'] = headers

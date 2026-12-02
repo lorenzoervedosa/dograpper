@@ -92,7 +92,7 @@ Entradas abaixo, uma seção `##` por termo.
 ## client hints (`sec-ch-ua*`)
 **Em uma frase:** headers que um navegador Chromium manda dizendo a própria marca e versão (`sec-ch-ua`), se é celular (`sec-ch-ua-mobile`) e o sistema (`sec-ch-ua-platform`), repetindo em campos separados o que o User-Agent diz numa frase só.
 **Analogia:** um crachá com nome, cargo e setor ao lado do cartão de visita; quem compara os dois percebe quando não batem.
-**Onde apareceu:** `lib/fire_engine/fetcher.py` (`_CLIENT_HINTS`, `_TARGET_HEADERS`), #136 e #157, 2026-11-20.
+**Onde apareceu:** `lib/fire_engine/fetcher.py` (`_CLIENT_HINTS`, `_TARGET_HEADERS`), #136 e #157, 2026-11-20; a janela do `--browser-login` sob fire-engine os apresenta, vindos da sonda local (`_presenting()` em `lib/playwright_crawl.py`, #152, 2026-11-25).
 **Por que importa pra decisão:** com um `--user-agent` próprio, os hints do perfil diriam outro navegador; por isso o dograpper os derruba, e troca pelo `?1` o `?0` que o alvo Android do `curl_cffi` manda.
 **Nível:** 🆕 novo
 
@@ -115,4 +115,18 @@ Entradas abaixo, uma seção `##` por termo.
 **Analogia:** duas portas com a mesma placa, cada uma com um porteiro que só deixa passar um tipo de visitante.
 **Onde apareceu:** `std::optional` e `std::pair` do libstdc++, cujas sobrecargas assim recebem a mesma âncora do Doxygen 1.9.8 e por isso ficam inteiras em `pack --api-records` (`docs/discovery/doxygen-api-records-acceptance.md`, 2026-11-20).
 **Por que importa pra decisão:** dois registros com o mesmo id quebram a regra de um id por registro, então a página inteira vira um registro só; juntar as duas sobrecargas num registro seria uma regra nova a decidir.
+**Nível:** 🆕 novo
+
+## loopback (127.0.0.1)
+**Em uma frase:** o endereço com que uma máquina fala consigo mesma: um servidor que escuta só em 127.0.0.1 é alcançável apenas de dentro dela, nunca pela rede.
+**Analogia:** um interfone que só toca dentro da própria casa.
+**Onde apareceu:** a sonda de identidade do `--browser-login` sob fire-engine (`CurlCffiFetcher.probe_identity()`, #152, 2026-11-25): um pedido do `curl_cffi` a um listener descartável em 127.0.0.1 grava o User-Agent que o perfil imitado manda; o `docs` e o fixture `server` dos testes também escutam ali.
+**Por que importa pra decisão:** é o que permite medir o que um cliente manda sem tocar a rede nem expor nada; um listener em 0.0.0.0 abriria a mesma porta para qualquer máquina da rede.
+**Nível:** 🆕 novo
+
+## CDP (Chrome DevTools Protocol)
+**Em uma frase:** o protocolo com que ferramentas como o Playwright mandam comandos ao Chromium por baixo dos panos (abrir página, trocar o User-Agent, interceptar pedidos), além do que a API pública delas oferece.
+**Analogia:** a porta de serviço da cozinha, ao lado do balcão de atendimento: dá acesso a mais coisas, mas cada restaurante tem a sua.
+**Onde apareceu:** `docs/DEBT.md`, #152 (2026-11-25): o `Emulation.setUserAgentOverride` do CDP, com `userAgentMetadata`, faria o `navigator.userAgentData` da janela do `--browser-login` bater com os client hints da sonda, o que o `user_agent` do Playwright não faz.
+**Por que importa pra decisão:** um comando CDP só existe no Chromium e vale por página, então usá-lo amarra o código a esse navegador; a API do Playwright vale para todos, mas faz menos.
 **Nível:** 🆕 novo
