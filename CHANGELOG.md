@@ -449,6 +449,7 @@ stays `0.0.0.dev0`.
 
 ### Fixed
 
+- `dograpper doctor` finds Playwright Chromium in `chrome-linux64` on Linux x64, so `--check-system-libs` checks that binary and `--install` skips reinstalling it. ([#208](https://github.com/lorenzoervedosa/dograpper/issues/208))
 - `dograpper docs`: every usage line on the page reads `dograpper <command> …` instead of `cli <command> …`. ([#180])
 - `download --downloader httrack --headless` (and the automatic browser fallback): the redirect of a page reached by a link is requested with the same `Sec-Fetch-Site` (and link metadata) as in the recursive crawl, instead of as if the page were the start URL. ([#173])
 - `download --downloader httrack --changes`, when the result looks client-rendered and the browser pass runs, writes no `hts-changes.json` (it described the engine's shell, not the rendered files), removes one an earlier run left in `-o`, and prints `Change report skipped: the browser pass rewrote the files`. ([#172])

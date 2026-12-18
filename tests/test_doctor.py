@@ -22,6 +22,37 @@ def _make_executable(path: Path) -> None:
 # No-flags: status table
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("layout", ["chrome-linux", "chrome-linux64"])
+def test_doctor_detects_installed_chromium(tmp_path, monkeypatch, layout):
+    monkeypatch.setattr(doctor_mod, "USER_BROWSER_DIR", tmp_path)
+    monkeypatch.setattr(doctor_mod, "USER_BIN_DIR", tmp_path)
+    monkeypatch.setattr(doctor_mod, "_get_wget_info", lambda: ("/fake/wget", "ok"))
+    chrome = tmp_path / "chromium-1208" / layout / "chrome"
+    chrome.parent.mkdir(parents=True)
+    assert doctor_mod._find_chromium() is None
+    chrome.write_text("#!/bin/sh\necho 'Chromium 120'\n")
+    chrome.chmod(0o644)
+    assert doctor_mod._find_chromium() is None
+    chrome.chmod(0o755)
+
+    runner = CliRunner()
+    result = runner.invoke(cli, ["doctor"])
+    assert result.exit_code == 0
+    assert str(chrome) in result.output
+    assert "Chromium 120" in result.output
+
+    with patch("subprocess.check_output", return_value="") as ldd:
+        result = runner.invoke(cli, ["doctor", "--check-system-libs"])
+    assert result.exit_code == 0
+    assert ldd.call_args.args[0] == ["ldd", str(chrome)]
+
+    with patch.object(doctor_mod, "_install_chromium") as install:
+        result = runner.invoke(cli, ["doctor", "--install"])
+    assert result.exit_code == 0
+    assert "nothing to do" in result.output
+    install.assert_not_called()
+
+
 def test_doctor_no_flags_all_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("DOGRAPPER_HOME", str(tmp_path))
     monkeypatch.setattr(

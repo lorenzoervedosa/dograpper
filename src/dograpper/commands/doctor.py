@@ -1,7 +1,6 @@
 """Doctor subcommand: detect, report, and install heavy deps (wget, chromium)."""
 
 import fcntl
-import glob
 import hashlib
 import logging
 import os
@@ -43,11 +42,10 @@ LIB_TO_PKG = {
 
 
 def _find_chromium() -> str | None:
-    pattern = str(USER_BROWSER_DIR / "chromium-*" / "chrome-linux" / "chrome")
-    matches = glob.glob(pattern)
-    for m in matches:
-        if os.access(m, os.X_OK):
-            return m
+    for layout in ("chrome-linux", "chrome-linux64"):
+        for chrome in USER_BROWSER_DIR.glob(f"chromium-*/{layout}/chrome"):
+            if chrome.is_file() and os.access(chrome, os.X_OK):
+                return str(chrome)
     return None
 
 

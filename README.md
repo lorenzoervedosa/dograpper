@@ -173,7 +173,8 @@ dograpper doctor [options]
 | `--check-system-libs` | `false` | Diagnose missing chromium system libraries via `ldd`; suggests the install command. Combined with `--install`, the install runs first and the check after it |
 
 Without flags, prints a status table (`WGET`/`CHROMIUM`, path, version) and
-exits 0 if both are present, 1 if either is missing.
+exits 0 if both are present, 1 if either is missing. On Linux, doctor checks
+for the Chromium executable in both Playwright layouts, `chrome-linux` and `chrome-linux64`.
 
 Exit codes: see [Exit codes](#exit-codes).
 
